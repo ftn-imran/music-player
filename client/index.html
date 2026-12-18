@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#051129" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="/pwa-icon.svg" />
+    <title>SonicWave - Music Streaming App</title>
+    <script>
+      // Capture beforeinstallprompt immediately before React mounts
+      window.deferredPwaPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.deferredPwaPrompt = e;
+        window.dispatchEvent(new Event('pwa-install-available'));
+      });
+    </script>
+  </head>
+  <body class="bg-[#09090b] text-zinc-100 antialiased selection:bg-emerald-500 selection:text-black overflow-hidden">
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

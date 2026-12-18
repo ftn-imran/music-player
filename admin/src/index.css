@@ -1,0 +1,192 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --sw-navy: #081b29;
+  --sw-ocean: #004558;
+  --sw-lagoon: #007577;
+  --sw-emerald: #24a67f;
+  --sw-lime: #8bd377;
+  --sw-yellow: #f9f871;
+
+  --sw-gradient-cta: linear-gradient(135deg, #24a67f, #8bd377);
+  --sw-gradient-cta-hover: linear-gradient(135deg, #8bd377, #f9f871);
+  --sw-gradient-brand: linear-gradient(135deg, #24a67f, #8bd377, #f9f871);
+  --sw-ambient-canvas: radial-gradient(
+    circle at 88% 8%,
+    rgba(0, 69, 88, 0.38) 0%,
+    rgba(8, 27, 41, 0) 52%
+  );
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--sw-navy);
+    color: #ffffff;
+    overflow-x: hidden;
+    scroll-behavior: smooth;
+  }
+}
+
+/* Custom Thin Scrollbar (#007577 / #24a67f) */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(8, 27, 41, 0.75);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--sw-lagoon);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--sw-emerald);
+}
+
+.sw-canvas {
+  background-color: var(--sw-navy);
+  background-image: var(--sw-ambient-canvas);
+}
+
+.sw-card {
+  background: rgba(0, 69, 88, 0.6);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(0, 117, 119, 0.45);
+  transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease,
+    background-color 0.25s ease;
+}
+
+.sw-card-hover:hover {
+  transform: translateY(-3px);
+  border-color: rgba(139, 211, 119, 0.6);
+  box-shadow: 0 14px 30px rgba(36, 166, 127, 0.16);
+}
+
+.sw-modal-card {
+  background: rgba(0, 69, 88, 0.95);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(0, 117, 119, 0.6);
+  box-shadow: 0 24px 64px rgba(8, 27, 41, 0.9);
+}
+
+.sw-brand-gradient {
+  background: var(--sw-gradient-brand);
+}
+
+.sw-avatar-gradient {
+  background: var(--sw-gradient-cta);
+}
+
+.sw-text-gradient {
+  background: var(--sw-gradient-brand);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Primary CTA Button (#24a67f -> #8bd377 -> #f9f871 on hover) */
+.sw-btn-primary {
+  background: var(--sw-gradient-cta);
+  color: var(--sw-navy);
+  font-weight: 700;
+  transition: all 0.25s ease;
+  box-shadow: 0 8px 20px rgba(36, 166, 127, 0.26);
+}
+
+.sw-btn-primary:hover:not(:disabled) {
+  background: var(--sw-gradient-cta-hover);
+  box-shadow: 0 10px 26px rgba(139, 211, 119, 0.36);
+  transform: translateY(-1px);
+}
+
+.sw-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Secondary / Ghost Button */
+.sw-btn-secondary {
+  background: rgba(0, 117, 119, 0.4);
+  border: 1px solid rgba(0, 117, 119, 0.75);
+  color: rgba(255, 255, 255, 0.92);
+  transition: all 0.2s ease;
+}
+
+.sw-btn-secondary:hover:not(:disabled) {
+  background: rgba(0, 117, 119, 0.72);
+  border-color: var(--sw-lime);
+  color: var(--sw-lime);
+}
+
+/* Destructive / Warning Action Button (#081b29 surface + #f9f871 caution highlight) */
+.sw-btn-warning {
+  background: rgba(8, 27, 41, 0.8);
+  border: 1px solid rgba(249, 248, 113, 0.55);
+  color: var(--sw-yellow);
+  transition: all 0.2s ease;
+}
+
+.sw-btn-warning:hover:not(:disabled) {
+  background: var(--sw-yellow);
+  border-color: var(--sw-yellow);
+  color: var(--sw-navy);
+  box-shadow: 0 8px 20px rgba(249, 248, 113, 0.25);
+}
+
+/* Recessed Form Inputs */
+.sw-input {
+  background: rgba(8, 27, 41, 0.78);
+  border: 1px solid rgba(0, 117, 119, 0.55);
+  color: #ffffff;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.sw-input::placeholder {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.sw-input:focus {
+  outline: none;
+  border-color: var(--sw-emerald);
+  box-shadow: 0 0 0 3px rgba(36, 166, 127, 0.28);
+}
+
+/* Custom Range Input (Cropper Zoom) */
+.sw-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(0, 117, 119, 0.5);
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+.sw-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--sw-lime);
+  border: 2px solid var(--sw-navy);
+  box-shadow: 0 0 8px rgba(139, 211, 119, 0.55);
+  transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.sw-range:hover::-webkit-slider-thumb {
+  background: var(--sw-yellow);
+  transform: scale(1.15);
+}
+
+.sw-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--sw-lime);
+  border: 2px solid var(--sw-navy);
+}

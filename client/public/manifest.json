@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "short_name": "SonicWave",
+  "name": "SonicWave - MERN Music Player by Imran Ali",
+  "description": "Full-Stack MERN & Redis Music Streaming Application",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#051129",
+  "theme_color": "#00eeff",
+  "icons": [
+    {
+      "src": "/pwa-icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
