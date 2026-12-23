@@ -16,6 +16,7 @@ import ConfirmModal from '../components/ui/ConfirmModal';
 export default function ManageArtists({ isSuperAdmin }) {
   const { showToast } = useToast();
   const [artists, setArtists] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   const [editingArtist, setEditingArtist] = useState(null);
   const [name, setName] = useState('');
@@ -28,11 +29,14 @@ export default function ManageArtists({ isSuperAdmin }) {
   const [deleting, setDeleting] = useState(false);
 
   const fetchArtists = async () => {
+    setLoading(true);
     try {
       const res = await adminApi.get('/albums/artists');
       setArtists(res.data.data || []);
     } catch (err) {
       showToast(extractApiError(err, 'Failed to load artists.'), 'error');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -197,10 +201,29 @@ export default function ManageArtists({ isSuperAdmin }) {
       {/* Verified Artists Grid */}
       <div className="xl:col-span-2 space-y-4">
         <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
-          <Mic2 className="w-5 h-5 text-[#8bd377]" /> Verified Artists (
-          {artists.length})
+          <Mic2 className="w-5 h-5 text-[#8bd377]" /> Verified Artists
+          {!loading ? ` (${artists.length})` : ''}
         </h2>
 
+        {loading ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 animate-pulse">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={i}
+                className="p-4 rounded-2xl bg-[#004558]/50 border border-[#007577]/35 flex flex-col items-center space-y-3"
+              >
+                <div className="w-24 h-24 rounded-full bg-[#007577]/55" />
+                <div className="h-4 w-2/3 rounded bg-[#007577]/65" />
+                <div className="h-3 w-4/5 rounded bg-[#007577]/45" />
+                <div className="h-8 w-full rounded-xl bg-[#007577]/40 mt-2" />
+              </div>
+            ))}
+          </div>
+        ) : artists.length === 0 ? (
+          <div className="p-10 text-center rounded-2xl bg-[#004558]/45 border border-[#007577]/40 text-sm text-white/70">
+            No artists created yet.
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
           {artists.map((artist) => (
             <div
@@ -211,6 +234,10 @@ export default function ManageArtists({ isSuperAdmin }) {
                 <img
                   src={artist.avatarUrl || DEFAULT_COVER}
                   alt={artist.name}
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = DEFAULT_COVER;
+                  }}
                   className="w-24 h-24 rounded-full object-cover mx-auto mb-3 ring-2 ring-[#8bd377]/40"
                 />
                 <div className="flex items-center justify-center gap-1.5">
@@ -249,12 +276,13 @@ export default function ManageArtists({ isSuperAdmin }) {
             </div>
           ))}
         </div>
+        )}
       </div>
 
       <ConfirmModal
         isOpen={Boolean(artistToDelete)}
         title="Delete Artist Profile?"
-        message="This permanently removes the artist profile from MongoDB and deletes their locally stored avatar photo from disk."
+        message="This permanently removes the artist profile from MongoDB and deletes their locally stored avatar photo from disk. Artists linked to existing tracks or albums cannot be deleted until those items are reassigned or removed."
         confirmLabel="Confirm Delete"
         cancelLabel="Cancel"
         variant="warning"

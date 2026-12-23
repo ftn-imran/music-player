@@ -1,29 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X, ShieldCheck, FileText } from 'lucide-react';
+import useModalLayer from '../../hooks/useModalLayer';
 
 export default function LegalModal({ isOpen, initialTab = 'terms', onClose }) {
   const [tab, setTab] = useState(initialTab);
+  const dialogRef = useRef(null);
 
   useEffect(() => {
     if (isOpen) setTab(initialTab);
   }, [isOpen, initialTab]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') onClose?.();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
+  useModalLayer({
+    isOpen,
+    onEscape: onClose,
+    containerRef: dialogRef,
+  });
 
   if (!isOpen) return null;
 
@@ -36,6 +28,7 @@ export default function LegalModal({ isOpen, initialTab = 'terms', onClose }) {
       aria-labelledby="legal-modal-title"
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-xl max-h-[88vh] rounded-2xl bg-[#004558]/95 backdrop-blur-xl border border-[#007577]/60 shadow-[0_24px_64px_rgba(8,27,41,0.92)] flex flex-col overflow-hidden animate-modal-pop"
       >

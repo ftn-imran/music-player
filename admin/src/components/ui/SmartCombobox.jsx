@@ -13,9 +13,14 @@ export default function SmartCombobox({
   const [open, setOpen] = useState(false);
   const [inputText, setInputText] = useState(value?.label || '');
   const containerRef = useRef(null);
+  const inputRef = useRef(null);
 
   useEffect(() => {
-    setInputText(value?.label || '');
+    const nextLabel = value?.label || '';
+    setInputText(nextLabel);
+    if (inputRef.current && nextLabel.trim()) {
+      inputRef.current.setCustomValidity('');
+    }
   }, [value?.label, value?.id]);
 
   useEffect(() => {
@@ -64,11 +69,18 @@ export default function SmartCombobox({
 
       <div className="relative">
         <input
+          ref={inputRef}
           type="text"
           required={required}
           value={inputText}
           onFocus={() => setOpen(true)}
-          onChange={(e) => handleTextChange(e.target.value)}
+          onChange={(e) => {
+            const val = e.target.value;
+            e.target.setCustomValidity(
+              required && !val.trim() ? 'Please enter a valid value.' : ''
+            );
+            handleTextChange(val);
+          }}
           placeholder={placeholder}
           className="w-full pl-3.5 pr-14 py-2.5 rounded-xl sw-input text-sm"
         />

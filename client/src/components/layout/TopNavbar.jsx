@@ -9,6 +9,7 @@ import {
   ListMusic,
   Settings,
   ChevronDown,
+  Loader2,
 } from 'lucide-react';
 import useDebounce from '../../hooks/useDebounce';
 import api, { DEFAULT_COVER } from '../../services/api';
@@ -21,19 +22,28 @@ import ConfirmModal from '../ui/ConfirmModal';
 export default function TopNavbar({ onOpenSidebar }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
+  const [searching, setSearching] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
+  const [avatarBroken, setAvatarBroken] = useState(false);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const menuRef = useRef(null);
+  const blurTimerRef = useRef(null);
 
   const debouncedQuery = useDebounce(query, 300);
   const { playSong, rightDrawerOpen, setRightDrawerOpen } = usePlayer();
   const { user, logout } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -46,22 +56,36 @@ export default function TopNavbar({ onOpenSidebar }) {
   }, []);
 
   useEffect(() => {
-    if (!debouncedQuery.trim()) {
+    setAvatarBroken(false);
+  }, [user?.avatarUrl]);
+
+  useEffect(() => {
+    const trimmed = debouncedQuery.trim();
+    if (!trimmed) {
       setResults([]);
+      setSearching(false);
       return;
     }
 
+    const controller = new AbortController();
     const searchSongs = async () => {
+      setSearching(true);
       try {
         const res = await api.get(
-          `/songs?search=${encodeURIComponent(debouncedQuery)}`
+          `/songs?search=${encodeURIComponent(trimmed)}`,
+          { signal: controller.signal }
         );
         setResults(res.data.data || []);
-      } catch {
+      } catch (err) {
+        if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
         setResults([]);
+      } finally {
+        if (!controller.signal.aborted) setSearching(false);
       }
     };
     searchSongs();
+
+    return () => controller.abort();
   }, [debouncedQuery]);
 
   const executeLogout = async () => {
@@ -93,8 +117,14 @@ export default function TopNavbar({ onOpenSidebar }) {
           <input
             type="text"
             value={query}
-            onFocus={() => setShowDropdown(true)}
-            onBlur={() => setTimeout(() => setShowDropdown(false), 200)}
+            onFocus={() => {
+              if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+              setShowDropdown(true);
+            }}
+            onBlur={() => {
+              if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = setTimeout(() => setShowDropdown(false), 200);
+            }}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search songs, artists, or genres..."
             className="w-full pl-10 pr-3.5 py-1.5 sm:py-2 rounded-full bg-[#004558] border border-[#007577]/60 text-xs sm:text-sm text-white placeholder-white/55 focus:outline-none focus:border-[#24a67f] focus:ring-2 focus:ring-[#8bd377]/35 transition"
@@ -102,7 +132,12 @@ export default function TopNavbar({ onOpenSidebar }) {
 
           {showDropdown && query.trim() && (
             <div className="absolute left-0 right-0 top-11 sm:top-12 rounded-2xl bg-[#004558] border border-[#007577] shadow-2xl overflow-hidden max-h-80 overflow-y-auto z-40">
-              {results.length === 0 ? (
+              {searching || query.trim() !== debouncedQuery.trim() ? (
+                <div className="p-4 flex items-center justify-center gap-2 text-xs text-[#8bd377]">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Searching tracks...</span>
+                </div>
+              ) : results.length === 0 ? (
                 <p className="p-4 text-xs text-white/70 text-center">
                   No matching tracks found
                 </p>
@@ -115,8 +150,12 @@ export default function TopNavbar({ onOpenSidebar }) {
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <img
-                        src={song.coverUrl || DEFAULT_COVER}
+                        src={song.coverUrl || song.album?.coverUrl || DEFAULT_COVER}
                         alt={song.title}
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = DEFAULT_COVER;
+                        }}
                         className="w-9 h-9 rounded-lg object-cover flex-shrink-0"
                       />
                       <div className="min-w-0">
@@ -156,10 +195,11 @@ export default function TopNavbar({ onOpenSidebar }) {
                 className="flex items-center gap-2 p-1 sm:pl-1.5 sm:pr-2.5 sm:py-1 rounded-full bg-[#004558] hover:bg-[#007577] border border-[#007577] transition"
                 title="Account Menu"
               >
-                {user.avatarUrl ? (
+                {user.avatarUrl && !avatarBroken ? (
                   <img
                     src={user.avatarUrl}
                     alt={user.name}
+                    onError={() => setAvatarBroken(true)}
                     className="w-7 h-7 rounded-full object-cover ring-1 ring-[#8bd377]"
                   />
                 ) : (
@@ -180,10 +220,11 @@ export default function TopNavbar({ onOpenSidebar }) {
               {menuOpen && (
                 <div className="absolute right-0 mt-2.5 w-60 rounded-2xl bg-[#004558] border border-[#007577] shadow-2xl py-2 z-50">
                   <div className="px-4 py-3 border-b border-[#007577]/60 flex items-center gap-3">
-                    {user.avatarUrl ? (
+                    {user.avatarUrl && !avatarBroken ? (
                       <img
                         src={user.avatarUrl}
                         alt={user.name}
+                        onError={() => setAvatarBroken(true)}
                         className="w-10 h-10 rounded-full object-cover ring-2 ring-[#8bd377] flex-shrink-0"
                       />
                     ) : (

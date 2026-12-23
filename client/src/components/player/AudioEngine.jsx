@@ -6,9 +6,15 @@ export default function AudioEngine() {
     audioRef,
     handleTimeUpdate,
     handleLoadedMetadata,
+    handleDurationChange,
     handleEnded,
+    handleAudioError,
+    handleNativePlay,
+    handleNativePause,
     onWaiting,
+    onStalled,
     onCanPlay,
+    onPlaying,
   } = useAudio();
 
   return (
@@ -16,9 +22,15 @@ export default function AudioEngine() {
       ref={audioRef}
       onTimeUpdate={handleTimeUpdate}
       onLoadedMetadata={handleLoadedMetadata}
+      onDurationChange={handleDurationChange}
       onEnded={handleEnded}
+      onError={handleAudioError}
+      onPlay={handleNativePlay}
+      onPause={handleNativePause}
       onWaiting={onWaiting}
+      onStalled={onStalled}
       onCanPlay={onCanPlay}
+      onPlaying={onPlaying}
       preload="metadata"
       className="hidden"
     />

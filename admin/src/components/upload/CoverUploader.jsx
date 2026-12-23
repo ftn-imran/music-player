@@ -1,7 +1,8 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { ImagePlus, RotateCcw, Crop } from 'lucide-react';
 import ImageCropperModal, {
-  MAX_IMAGE_SIZE_BYTES,
+  ALLOWED_IMAGE_TYPES,
+  MAX_RAW_IMAGE_SIZE_BYTES,
 } from '../ui/ImageCropperModal';
 import { useToast } from '../../context/ToastContext';
 
@@ -18,10 +19,32 @@ export default function CoverUploader({
   const [previewUrl, setPreviewUrl] = useState(existingCoverUrl);
   const [pendingRawFile, setPendingRawFile] = useState(null);
   const [cropperOpen, setCropperOpen] = useState(false);
+  const previewUrlRef = useRef(existingCoverUrl || '');
+
+  useEffect(() => {
+    previewUrlRef.current = previewUrl;
+  }, [previewUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current?.startsWith('blob:')) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
+
+  const updatePreviewUrl = (nextUrl) => {
+    setPreviewUrl((prev) => {
+      if (prev && prev !== nextUrl && prev.startsWith('blob:')) {
+        URL.revokeObjectURL(prev);
+      }
+      return nextUrl;
+    });
+  };
 
   useEffect(() => {
     if (!coverFile) {
-      setPreviewUrl(existingCoverUrl || '');
+      updatePreviewUrl(existingCoverUrl || '');
     }
   }, [coverFile, existingCoverUrl]);
 
@@ -29,17 +52,17 @@ export default function CoverUploader({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
       showToast('Please select a valid image file (JPG, PNG, WEBP).', 'error');
       e.target.value = '';
       return;
     }
 
-    if (file.size > MAX_IMAGE_SIZE_BYTES) {
+    if (file.size > MAX_RAW_IMAGE_SIZE_BYTES) {
       showToast(
         `Image size (${(file.size / (1024 * 1024)).toFixed(
           2
-        )}MB) exceeds the 2MB limit.`,
+        )}MB) exceeds the 10MB source limit.`,
         'error'
       );
       e.target.value = '';
@@ -60,7 +83,7 @@ export default function CoverUploader({
             type="button"
             onClick={() => {
               onCoverSelect(null);
-              setPreviewUrl('');
+              updatePreviewUrl('');
             }}
             className="p-1 rounded bg-[#081b29] hover:bg-[#007577] text-white/70 hover:text-[#f9f871] transition"
             title="Reset Image"
@@ -79,7 +102,7 @@ export default function CoverUploader({
         <input
           ref={inputRef}
           type="file"
-          accept="image/*"
+          accept="image/jpeg,image/png,image/webp"
           onChange={handleFileChange}
           className="hidden"
         />
@@ -89,6 +112,10 @@ export default function CoverUploader({
             <img
               src={previewUrl}
               alt="Artwork Preview"
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                updatePreviewUrl('');
+              }}
               className="w-full h-full object-cover"
             />
             <div className="absolute inset-0 bg-[#081b29]/75 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center text-xs font-semibold text-[#f9f871] transition gap-1">
@@ -116,7 +143,7 @@ export default function CoverUploader({
         }}
         onCropComplete={(croppedFile, croppedPreview) => {
           onCoverSelect(croppedFile);
-          setPreviewUrl(croppedPreview);
+          updatePreviewUrl(croppedPreview);
           setCropperOpen(false);
           setPendingRawFile(null);
         }}

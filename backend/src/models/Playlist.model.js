@@ -4,7 +4,7 @@ const playlistSchema = new mongoose.Schema(
   {
     name: {
       type: String,
-      required: [true, 'Playlist name zaroori hai'],
+      required: [true, 'Playlist name is required'],
       trim: true,
     },
     description: {

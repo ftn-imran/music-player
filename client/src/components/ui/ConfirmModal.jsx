@@ -1,6 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, HelpCircle, X, Loader2 } from 'lucide-react';
+import useModalLayer from '../../hooks/useModalLayer';
+import { DEFAULT_COVER } from '../../services/api';
 
 export default function ConfirmModal({
   isOpen,
@@ -14,24 +16,14 @@ export default function ConfirmModal({
   onConfirm,
   onCancel,
 }) {
-  useEffect(() => {
-    if (!isOpen) return;
+  const dialogRef = useRef(null);
 
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && !loading) {
-        onCancel?.();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, loading, onCancel]);
+  useModalLayer({
+    isOpen,
+    onEscape: onCancel,
+    canEscape: () => !loading,
+    containerRef: dialogRef,
+  });
 
   if (!isOpen) return null;
 
@@ -46,6 +38,7 @@ export default function ConfirmModal({
       aria-labelledby="client-confirm-modal-title"
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
         className={`relative w-full max-w-md rounded-2xl bg-[#004558]/95 backdrop-blur-xl p-6 shadow-[0_24px_64px_rgba(8,27,41,0.92)] border animate-modal-pop ${
           isWarning ? 'border-[#f9f871]/45' : 'border-[#007577]/60'
@@ -94,6 +87,10 @@ export default function ConfirmModal({
                 <img
                   src={targetItem.image}
                   alt={targetItem.label}
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = DEFAULT_COVER;
+                  }}
                   className={`w-10 h-10 object-cover flex-shrink-0 border border-[#007577] ${
                     targetItem.shape === 'circle' ? 'rounded-full' : 'rounded-lg'
                   }`}

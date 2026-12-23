@@ -107,8 +107,26 @@ export const seedSuperAdmin = async () => {
 
   for (const song of legacySongs) {
     if (song.title) {
-      song.titleLower = song.title.trim().toLowerCase();
-      await song.save({ validateBeforeSave: false });
+      try {
+        song.titleLower = song.title.trim().toLowerCase();
+        await song.save({ validateBeforeSave: false });
+      } catch (err) {
+        console.warn(
+          `Skipped titleLower backfill for song ${song._id} ("${song.title}"):`,
+          err.message
+        );
+      }
     }
+  }
+
+  // 5. One-time cleanup: unset unschema'd legacy plaintext refreshToken field from existing user docs
+  const legacyTokenCleanup = await User.collection.updateMany(
+    { refreshToken: { $exists: true } },
+    { $unset: { refreshToken: "" } }
+  );
+  if (legacyTokenCleanup.modifiedCount > 0) {
+    console.log(
+      `Cleaned legacy plaintext refreshToken field from ${legacyTokenCleanup.modifiedCount} user document(s).`
+    );
   }
 };

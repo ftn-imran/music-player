@@ -69,7 +69,5 @@ songSchema.pre('validate', function (next) {
   next();
 });
 
-songSchema.index({ title: 'text', genre: 'text' });
-
 const Song = mongoose.model('Song', songSchema);
 export default Song;

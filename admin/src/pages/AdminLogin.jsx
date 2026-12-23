@@ -32,9 +32,17 @@ export default function AdminLogin({ onLoginSuccess }) {
 
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
   const otpRefs = useRef([]);
+  const focusTimerRef = useRef(null);
   const [resendTimer, setResendTimer] = useState(0);
   const [rateLimitMsg, setRateLimitMsg] = useState('');
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (resendTimer <= 0) return;
@@ -49,7 +57,8 @@ export default function AdminLogin({ onLoginSuccess }) {
     setMode('reset');
     setResendTimer(60);
     setOtpDigits(['', '', '', '', '', '']);
-    setTimeout(() => otpRefs.current[0]?.focus(), 60);
+    if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = setTimeout(() => otpRefs.current[0]?.focus(), 60);
   };
 
   const handleOtpChange = (index, val) => {
@@ -98,19 +107,22 @@ export default function AdminLogin({ onLoginSuccess }) {
       const res = await adminApi.post('/auth/login', {
         email: normalizedEmail,
         password,
+        portal: 'admin',
       });
-      const { user, accessToken } = res.data.data;
+      const { user, accessToken, refreshToken } = res.data.data;
 
       if (!['admin', 'superadmin'].includes(user.role)) {
         showToast(
           'Access denied: Only the Super Admin or promoted Admins can access this console.',
           'error'
         );
-        setLoading(false);
         return;
       }
 
       localStorage.setItem('adminAccessToken', accessToken);
+      if (refreshToken) {
+        localStorage.setItem('adminRefreshToken', refreshToken);
+      }
       showToast(`Welcome back, ${user.name}!`, 'success');
       onLoginSuccess(user);
     } catch (err) {
@@ -145,6 +157,10 @@ export default function AdminLogin({ onLoginSuccess }) {
   const handleReset = async (e) => {
     e.preventDefault();
     if (combinedOtp.length !== 6) return;
+    if (newPassword.length < 5) {
+      showToast('Password must be at least 5 characters long.', 'error');
+      return;
+    }
     setLoading(true);
     try {
       const res = await adminApi.post('/auth/reset-password', {
@@ -167,7 +183,8 @@ export default function AdminLogin({ onLoginSuccess }) {
   };
 
   const handleResend = async () => {
-    if (resendTimer > 0) return;
+    if (resendTimer > 0 || resending) return;
+    setResending(true);
     try {
       const res = await adminApi.post('/auth/resend-otp', {
         email: email.trim().toLowerCase(),
@@ -177,6 +194,8 @@ export default function AdminLogin({ onLoginSuccess }) {
       setResendTimer(60);
     } catch (err) {
       handleAuthError(err, 'Could not resend OTP.');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -381,16 +400,24 @@ export default function AdminLogin({ onLoginSuccess }) {
               </button>
               <button
                 type="button"
-                disabled={resendTimer > 0}
+                disabled={resendTimer > 0 || resending}
                 onClick={handleResend}
                 className={`inline-flex items-center gap-1 font-semibold ${
-                  resendTimer > 0
+                  resendTimer > 0 || resending
                     ? 'text-white/45 cursor-not-allowed'
                     : 'text-[#f9f871] hover:underline'
                 }`}
               >
-                <Clock className="w-3.5 h-3.5" />
-                {resendTimer > 0 ? formatCountdown(resendTimer) : 'Resend OTP'}
+                {resending ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Clock className="w-3.5 h-3.5" />
+                )}
+                {resending
+                  ? 'Sending...'
+                  : resendTimer > 0
+                  ? formatCountdown(resendTimer)
+                  : 'Resend OTP'}
               </button>
             </div>
           </form>

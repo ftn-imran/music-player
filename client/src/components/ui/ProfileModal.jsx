@@ -21,8 +21,12 @@ import {
   validateAllowedEmailClient,
   validatePasswordClient,
 } from '../../utils/validators';
-import ImageCropperModal, { MAX_IMAGE_SIZE_BYTES } from './ImageCropperModal';
+import ImageCropperModal, {
+  ALLOWED_IMAGE_TYPES,
+  MAX_RAW_IMAGE_SIZE_BYTES,
+} from './ImageCropperModal';
 import ConfirmModal from './ConfirmModal';
+import useModalLayer from '../../hooks/useModalLayer';
 
 export default function ProfileModal({ isOpen, onClose }) {
   const { user, updateProfile, changePassword, deleteAccount, logout } =
@@ -42,10 +46,33 @@ export default function ProfileModal({ isOpen, onClose }) {
   const [showConfirmPw, setShowConfirmPw] = useState(false);
 
   const fileInputRef = useRef(null);
+  const dialogRef = useRef(null);
   const [pendingRawFile, setPendingRawFile] = useState(null);
   const [cropperOpen, setCropperOpen] = useState(false);
   const [croppedFile, setCroppedFile] = useState(null);
   const [croppedPreview, setCroppedPreview] = useState('');
+  const previewUrlRef = useRef('');
+
+  useEffect(() => {
+    previewUrlRef.current = croppedPreview;
+  }, [croppedPreview]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current?.startsWith('blob:')) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
+
+  const updateCroppedPreview = (nextUrl) => {
+    setCroppedPreview((prev) => {
+      if (prev && prev !== nextUrl && prev.startsWith('blob:')) {
+        URL.revokeObjectURL(prev);
+      }
+      return nextUrl;
+    });
+  };
 
   const [confirmDeleteText, setConfirmDeleteText] = useState('');
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -54,43 +81,23 @@ export default function ProfileModal({ isOpen, onClose }) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const onEsc = (e) => {
-      if (
-        e.key === 'Escape' &&
-        !saving &&
-        !deletingAccount &&
-        !cropperOpen &&
-        !deleteConfirmOpen &&
-        !logoutConfirmOpen
-      ) {
-        onClose?.();
-      }
-    };
-    window.addEventListener('keydown', onEsc);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onEsc);
-    };
-  }, [
-    isOpen,
-    saving,
-    deletingAccount,
-    cropperOpen,
-    deleteConfirmOpen,
-    logoutConfirmOpen,
-    onClose,
-  ]);
+  useModalLayer({
+    isOpen: Boolean(isOpen && user),
+    onEscape: onClose,
+    canEscape: () =>
+      !saving &&
+      !deletingAccount &&
+      !cropperOpen &&
+      !deleteConfirmOpen &&
+      !logoutConfirmOpen,
+    containerRef: dialogRef,
+  });
 
   useEffect(() => {
     if (user && isOpen) {
       setName(user.name || '');
       setEmail(user.email || '');
-      setCroppedPreview(user.avatarUrl || '');
+      updateCroppedPreview(user.avatarUrl || '');
       setCroppedFile(null);
       setPendingRawFile(null);
       setCropperOpen(false);
@@ -106,16 +113,17 @@ export default function ProfileModal({ isOpen, onClose }) {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
       showToast('Please select a valid image file (JPG, PNG, WEBP).', 'error');
+      e.target.value = '';
       return;
     }
 
-    if (file.size > MAX_IMAGE_SIZE_BYTES) {
+    if (file.size > MAX_RAW_IMAGE_SIZE_BYTES) {
       showToast(
         `File size (${(file.size / (1024 * 1024)).toFixed(
           2
-        )}MB) exceeds the 2MB maximum limit.`,
+        )}MB) exceeds the 10MB maximum source limit.`,
         'error'
       );
       e.target.value = '';
@@ -230,6 +238,7 @@ export default function ProfileModal({ isOpen, onClose }) {
           aria-modal="true"
         >
           <div
+            ref={dialogRef}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl sw-modal-card overflow-hidden animate-modal-pop"
           >
@@ -311,6 +320,10 @@ export default function ProfileModal({ isOpen, onClose }) {
                         <img
                           src={croppedPreview}
                           alt={user.name}
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            updateCroppedPreview('');
+                          }}
                           className={`w-full h-full object-cover transition duration-300 ${
                             saving ? 'scale-105 blur-[2px] opacity-50' : ''
                           }`}
@@ -335,12 +348,12 @@ export default function ProfileModal({ isOpen, onClose }) {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp"
                       onChange={handleSelectAvatar}
                       className="hidden"
                     />
                     <span className="text-[11px] text-white/70 mt-2">
-                      Tap avatar to upload & 1:1 crop (Max 2MB)
+                      Tap avatar to upload & 1:1 crop (Max 2MB cropped)
                     </span>
                   </div>
 
@@ -551,7 +564,7 @@ export default function ProfileModal({ isOpen, onClose }) {
         }}
         onCropComplete={(file, preview) => {
           setCroppedFile(file);
-          setCroppedPreview(preview);
+          updateCroppedPreview(preview);
           setCropperOpen(false);
           setPendingRawFile(null);
           showToast('Avatar cropped! Click Save Changes to apply.', 'info');

@@ -42,19 +42,23 @@ const userSchema = new mongoose.Schema(
     otpHash: {
       type: String,
       default: null,
+      select: false,
     },
     otpExpiry: {
       type: Date,
       default: null,
+      select: false,
     },
     otpPurpose: {
       type: String,
       enum: ['signup', 'reset', null],
       default: null,
+      select: false,
     },
     otpAttempts: {
       type: Number,
       default: 0,
+      select: false,
     },
     likedSongs: [
       {
@@ -74,12 +78,24 @@ const userSchema = new mongoose.Schema(
         },
       },
     ],
-    refreshToken: {
-      type: String,
-      default: '',
+    refreshTokenHashes: {
+      type: [String],
+      default: [],
+      select: false,
+    },
+    adminRefreshTokenHashes: {
+      type: [String],
+      default: [],
+      select: false,
     },
   },
   { timestamps: true }
+);
+
+// Guarantee strictly one Super Admin at the database index level as well
+userSchema.index(
+  { role: 1 },
+  { unique: true, partialFilterExpression: { role: 'superadmin' } }
 );
 
 // Enforce single Super Admin invariant at the schema layer
@@ -113,6 +129,7 @@ userSchema.methods.setHashedOtp = async function (plainOtp, purpose) {
 
 userSchema.methods.verifyHashedOtp = async function (enteredOtp) {
   if (!this.otpHash) return false;
+  if (this.otpExpiry && this.otpExpiry < new Date()) return false;
   return await bcrypt.compare(String(enteredOtp), this.otpHash);
 };
 
@@ -120,7 +137,7 @@ userSchema.methods.generateAccessToken = function () {
   return jwt.sign(
     { _id: this._id, email: this.email, role: this.role },
     process.env.JWT_ACCESS_SECRET,
-    { expiresIn: process.env.JWT_ACCESS_EXPIRY || '1d' }
+    { expiresIn: process.env.JWT_ACCESS_EXPIRY || '1d', algorithm: 'HS256' }
   );
 };
 
@@ -128,7 +145,7 @@ userSchema.methods.generateRefreshToken = function () {
   return jwt.sign(
     { _id: this._id },
     process.env.JWT_REFRESH_SECRET,
-    { expiresIn: process.env.JWT_REFRESH_EXPIRY || '7d' }
+    { expiresIn: process.env.JWT_REFRESH_EXPIRY || '7d', algorithm: 'HS256' }
   );
 };
 

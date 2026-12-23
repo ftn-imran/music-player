@@ -1,17 +1,25 @@
-import React from 'react';
-import { Menu, LogOut, ShieldCheck, Crown, Server } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Menu, LogOut, ShieldCheck, Crown, Server, Loader2 } from 'lucide-react';
 
 export default function AdminHeader({
   adminUser,
   isSuperAdmin,
   onOpenSidebar,
   onLogout,
+  loggingOut = false,
 }) {
+  const [avatarBroken, setAvatarBroken] = useState(false);
+
+  useEffect(() => {
+    setAvatarBroken(false);
+  }, [adminUser?.avatarUrl]);
+
   return (
     <header className="h-14 sm:h-16 px-3.5 sm:px-6 bg-[#081b29]/90 backdrop-blur-md border-b border-[#007577]/40 flex items-center justify-between gap-3 sticky top-0 z-20">
       <div className="flex items-center gap-3">
         <button
           onClick={onOpenSidebar}
+          aria-label="Open navigation menu"
           className="lg:hidden p-2 rounded-xl bg-[#004558] border border-[#007577] text-white hover:text-[#8bd377]"
           title="Open Menu"
         >
@@ -26,10 +34,11 @@ export default function AdminHeader({
 
       <div className="flex items-center gap-2.5 sm:gap-3">
         <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#004558] border border-[#007577]">
-          {adminUser?.avatarUrl ? (
+          {adminUser?.avatarUrl && !avatarBroken ? (
             <img
               src={adminUser.avatarUrl}
               alt={adminUser.name}
+              onError={() => setAvatarBroken(true)}
               className="w-7 h-7 rounded-full object-cover ring-1 ring-[#8bd377]"
             />
           ) : isSuperAdmin ? (
@@ -60,12 +69,19 @@ export default function AdminHeader({
         </div>
 
         <button
+          disabled={loggingOut}
           onClick={onLogout}
-          className="flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-full bg-[#004558] hover:bg-[#007577] border border-[#f9f871]/50 text-[#f9f871] text-xs font-semibold transition"
+          className="flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-full bg-[#004558] hover:bg-[#007577] border border-[#f9f871]/50 text-[#f9f871] text-xs font-semibold transition disabled:opacity-50"
           title="Sign Out"
         >
-          <LogOut className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Logout</span>
+          {loggingOut ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <LogOut className="w-3.5 h-3.5" />
+          )}
+          <span className="hidden sm:inline">
+            {loggingOut ? 'Signing Out...' : 'Logout'}
+          </span>
         </button>
       </div>
     </header>

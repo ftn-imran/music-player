@@ -1,5 +1,24 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Shield, Crown, UserCheck, UserX, Trash2 } from 'lucide-react';
+
+function UserAvatar({ name, avatarUrl }) {
+  const [broken, setBroken] = useState(false);
+  if (avatarUrl && !broken) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={name}
+        onError={() => setBroken(true)}
+        className="w-10 h-10 rounded-full object-cover ring-1 ring-[#8bd377]/60 flex-shrink-0"
+      />
+    );
+  }
+  return (
+    <div className="w-10 h-10 rounded-full sw-avatar-gradient text-[#081b29] font-extrabold text-xs flex items-center justify-center flex-shrink-0">
+      {name?.charAt(0).toUpperCase()}
+    </div>
+  );
+}
 
 export default function UsersTable({
   users = [],
@@ -38,17 +57,7 @@ export default function UsersTable({
                 <tr key={u._id} className="hover:bg-[#007577]/25 transition">
                   <td className="py-3 px-4">
                     <div className="flex items-center gap-3">
-                      {u.avatarUrl ? (
-                        <img
-                          src={u.avatarUrl}
-                          alt={u.name}
-                          className="w-10 h-10 rounded-full object-cover ring-1 ring-[#8bd377]/60 flex-shrink-0"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 rounded-full sw-avatar-gradient text-[#081b29] font-extrabold text-xs flex items-center justify-center flex-shrink-0">
-                          {u.name?.charAt(0).toUpperCase()}
-                        </div>
-                      )}
+                      <UserAvatar name={u.name} avatarUrl={u.avatarUrl} />
                       <div className="min-w-0">
                         <p className="font-semibold text-white truncate max-w-[150px] sm:max-w-[220px]">
                           {u.name}

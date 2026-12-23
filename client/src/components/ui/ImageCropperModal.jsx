@@ -1,9 +1,25 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { X, ZoomIn, Check, Loader2, Crop } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
+import useModalLayer from '../../hooks/useModalLayer';
 
-export const MAX_IMAGE_SIZE_BYTES = 2 * 1024 * 1024; // Strict 2MB limit
+export const MAX_IMAGE_SIZE_BYTES = 2 * 1024 * 1024; // Strict 2MB post-crop limit
+export const MAX_RAW_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // Allow up to 10MB source photo before cropping
+export const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+const PREVIEW_SIZE = 260;
+
+const clampOffsetForImage = (offset, img, zoomVal) => {
+  if (!img) return { x: 0, y: 0 };
+  const scale = Math.max(PREVIEW_SIZE / img.width, PREVIEW_SIZE / img.height) * zoomVal;
+  const maxX = Math.max(0, (img.width * scale - PREVIEW_SIZE) / 2);
+  const maxY = Math.max(0, (img.height * scale - PREVIEW_SIZE) / 2);
+  return {
+    x: Math.max(-maxX, Math.min(maxX, offset.x)),
+    y: Math.max(-maxY, Math.min(maxY, offset.y)),
+  };
+};
 
 export default function ImageCropperModal({
   isOpen,
@@ -15,6 +31,7 @@ export default function ImageCropperModal({
   outputSize = 512,
 }) {
   const canvasRef = useRef(null);
+  const dialogRef = useRef(null);
   const { showToast } = useToast();
 
   const [imgObj, setImgObj] = useState(null);
@@ -24,41 +41,78 @@ export default function ImageCropperModal({
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [processing, setProcessing] = useState(false);
 
+  useModalLayer({
+    isOpen: Boolean(isOpen && imageFile),
+    onEscape: onCancel,
+    canEscape: () => !processing,
+    containerRef: dialogRef,
+  });
+
   useEffect(() => {
     if (!isOpen || !imageFile) {
       setImgObj(null);
       return;
     }
 
+    let cancelled = false;
     const reader = new FileReader();
+
+    reader.onerror = () => {
+      if (!cancelled) {
+        showToast('Unable to read the selected image file.', 'error');
+        onCancel?.();
+      }
+    };
+
     reader.onload = (e) => {
+      if (cancelled) return;
       const image = new Image();
+      image.onerror = () => {
+        if (!cancelled) {
+          showToast('Selected file is not a valid image.', 'error');
+          onCancel?.();
+        }
+      };
       image.onload = () => {
+        if (cancelled) return;
         setImgObj(image);
         setZoom(1);
         setOffset({ x: 0, y: 0 });
       };
       image.src = e.target.result;
     };
+
     reader.readAsDataURL(imageFile);
-  }, [isOpen, imageFile]);
+
+    return () => {
+      cancelled = true;
+      if (reader.readyState === 1) reader.abort();
+    };
+  }, [isOpen, imageFile, showToast, onCancel]);
+
+  const handleZoomChange = useCallback(
+    (nextZoom) => {
+      setZoom(nextZoom);
+      setOffset((prev) => clampOffsetForImage(prev, imgObj, nextZoom));
+    },
+    [imgObj]
+  );
 
   useEffect(() => {
     if (!imgObj || !canvasRef.current) return;
     const canvas = canvasRef.current;
     const ctx = canvas.getContext('2d');
-    const previewSize = 260;
 
-    canvas.width = previewSize;
-    canvas.height = previewSize;
-    ctx.clearRect(0, 0, previewSize, previewSize);
+    canvas.width = PREVIEW_SIZE;
+    canvas.height = PREVIEW_SIZE;
+    ctx.clearRect(0, 0, PREVIEW_SIZE, PREVIEW_SIZE);
 
     const scale =
-      Math.max(previewSize / imgObj.width, previewSize / imgObj.height) * zoom;
+      Math.max(PREVIEW_SIZE / imgObj.width, PREVIEW_SIZE / imgObj.height) * zoom;
     const drawW = imgObj.width * scale;
     const drawH = imgObj.height * scale;
-    const drawX = (previewSize - drawW) / 2 + offset.x;
-    const drawY = (previewSize - drawH) / 2 + offset.y;
+    const drawX = (PREVIEW_SIZE - drawW) / 2 + offset.x;
+    const drawY = (PREVIEW_SIZE - drawH) / 2 + offset.y;
 
     ctx.drawImage(imgObj, drawX, drawY, drawW, drawH);
   }, [imgObj, zoom, offset]);
@@ -71,36 +125,25 @@ export default function ImageCropperModal({
   };
 
   const moveDrag = (x, y) => {
-    if (!dragging) return;
-    setOffset({ x: x - dragStart.x, y: y - dragStart.y });
+    if (!dragging || !imgObj) return;
+    setOffset(
+      clampOffsetForImage({ x: x - dragStart.x, y: y - dragStart.y }, imgObj, zoom)
+    );
   };
 
-  const handleApplyCrop = () => {
-    if (!imgObj) return;
-    setProcessing(true);
-
-    const exportCanvas = document.createElement('canvas');
-    exportCanvas.width = outputSize;
-    exportCanvas.height = outputSize;
-    const ctx = exportCanvas.getContext('2d');
-
-    const ratio = outputSize / 260;
-    const scale =
-      Math.max(outputSize / imgObj.width, outputSize / imgObj.height) * zoom;
-    const drawW = imgObj.width * scale;
-    const drawH = imgObj.height * scale;
-    const drawX = (outputSize - drawW) / 2 + offset.x * ratio;
-    const drawY = (outputSize - drawH) / 2 + offset.y * ratio;
-
-    ctx.drawImage(imgObj, drawX, drawY, drawW, drawH);
-
+  const exportWithQuality = (exportCanvas, quality) => {
     exportCanvas.toBlob(
       (blob) => {
-        setProcessing(false);
         if (!blob) {
+          setProcessing(false);
           showToast('Failed to process cropped image.', 'error');
           return;
         }
+        if (blob.size > MAX_IMAGE_SIZE_BYTES && quality > 0.55) {
+          exportWithQuality(exportCanvas, Number((quality - 0.15).toFixed(2)));
+          return;
+        }
+        setProcessing(false);
         if (blob.size > MAX_IMAGE_SIZE_BYTES) {
           showToast(
             'Cropped image exceeds 2MB. Please choose a smaller file.',
@@ -116,18 +159,40 @@ export default function ImageCropperModal({
         onCropComplete(croppedFile, previewUrl);
       },
       'image/jpeg',
-      0.9
+      quality
     );
+  };
+
+  const handleApplyCrop = () => {
+    if (!imgObj) return;
+    setProcessing(true);
+
+    const exportCanvas = document.createElement('canvas');
+    exportCanvas.width = outputSize;
+    exportCanvas.height = outputSize;
+    const ctx = exportCanvas.getContext('2d');
+
+    const ratio = outputSize / PREVIEW_SIZE;
+    const scale =
+      Math.max(outputSize / imgObj.width, outputSize / imgObj.height) * zoom;
+    const drawW = imgObj.width * scale;
+    const drawH = imgObj.height * scale;
+    const drawX = (outputSize - drawW) / 2 + offset.x * ratio;
+    const drawY = (outputSize - drawH) / 2 + offset.y * ratio;
+
+    ctx.drawImage(imgObj, drawX, drawY, drawW, drawH);
+    exportWithQuality(exportCanvas, 0.9);
   };
 
   return createPortal(
     <div
-      onClick={onCancel}
+      onClick={() => !processing && onCancel?.()}
       className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-[#081b29]/85 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-sm rounded-2xl sw-modal-card overflow-hidden animate-modal-pop"
       >
@@ -138,9 +203,10 @@ export default function ImageCropperModal({
           </div>
           <button
             type="button"
+            disabled={processing}
             onClick={onCancel}
             aria-label="Close cropper"
-            className="p-1.5 rounded-lg text-white/70 hover:text-[#f9f871] hover:bg-[#081b29]/60 transition"
+            className="p-1.5 rounded-lg text-white/70 hover:text-[#f9f871] hover:bg-[#081b29]/60 transition disabled:opacity-40"
           >
             <X className="w-5 h-5" />
           </button>
@@ -181,7 +247,7 @@ export default function ImageCropperModal({
               max="3"
               step="0.05"
               value={zoom}
-              onChange={(e) => setZoom(parseFloat(e.target.value))}
+              onChange={(e) => handleZoomChange(parseFloat(e.target.value))}
               className="flex-1 h-1.5 sw-range"
             />
             <span className="text-[11px] text-[#f9f871] font-semibold w-9 text-right tabular-nums">
@@ -192,14 +258,15 @@ export default function ImageCropperModal({
           <div className="flex gap-3 pt-2">
             <button
               type="button"
+              disabled={processing}
               onClick={onCancel}
-              className="flex-1 py-2.5 rounded-xl bg-[#081b29] hover:bg-[#007577]/55 border border-[#007577] text-white text-xs font-semibold transition"
+              className="flex-1 py-2.5 rounded-xl bg-[#081b29] hover:bg-[#007577]/55 border border-[#007577] text-white text-xs font-semibold transition disabled:opacity-40"
             >
               Cancel
             </button>
             <button
               type="button"
-              disabled={processing}
+              disabled={processing || !imgObj}
               onClick={handleApplyCrop}
               className="flex-1 py-2.5 rounded-xl sw-btn-primary text-xs flex items-center justify-center gap-1.5 disabled:opacity-50"
             >

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -12,6 +12,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { CLIENT_APP_URL } from '../../services/adminApi';
+import useModalLayer from '../../hooks/useModalLayer';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -22,6 +23,14 @@ const NAV_ITEMS = [
 ];
 
 export default function AdminSidebar({ isOpen, onClose, isSuperAdmin }) {
+  const mobileDrawerRef = useRef(null);
+
+  useModalLayer({
+    isOpen: Boolean(isOpen),
+    onEscape: onClose,
+    containerRef: mobileDrawerRef,
+  });
+
   const sidebarContent = (
     <div className="h-full flex flex-col justify-between p-4 select-none bg-[#081b29] overflow-y-auto">
       <div>
@@ -60,7 +69,7 @@ export default function AdminSidebar({ isOpen, onClose, isSuperAdmin }) {
               end={end}
               onClick={onClose}
               className={({ isActive }) =>
-                `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 border-l-[3px] ${
+                `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-[color,background-color,border-color,box-shadow] duration-200 border-l-[3px] ${
                   isActive
                     ? 'bg-[#007577]/55 text-white font-semibold border-[#8bd377] shadow-md'
                     : 'text-white/70 border-transparent hover:text-[#8bd377] hover:bg-[#004558]/65'
@@ -120,12 +129,20 @@ export default function AdminSidebar({ isOpen, onClose, isSuperAdmin }) {
       </aside>
 
       {isOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Admin navigation menu"
+        >
           <div
             onClick={onClose}
             className="fixed inset-0 bg-[#081b29]/80 backdrop-blur-sm"
           />
-          <aside className="relative w-64 max-w-[80vw] border-r border-[#007577] h-full z-10 shadow-2xl">
+          <aside
+            ref={mobileDrawerRef}
+            className="relative w-64 max-w-[80vw] border-r border-[#007577] h-full z-10 shadow-2xl"
+          >
             {sidebarContent}
           </aside>
         </div>

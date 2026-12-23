@@ -4,6 +4,7 @@ import adminApi, { DEFAULT_COVER, extractApiError } from '../services/adminApi';
 import { useToast } from '../context/ToastContext';
 import CoverUploader from '../components/upload/CoverUploader';
 import ConfirmModal from '../components/ui/ConfirmModal';
+import SmartCombobox from '../components/ui/SmartCombobox';
 
 const THEME_SWATCHES = ['#007577', '#24a67f', '#8bd377', '#f9f871'];
 
@@ -12,6 +13,8 @@ export default function ManageAlbums({ isSuperAdmin }) {
   const [albums, setAlbums] = useState([]);
   const [artists, setArtists] = useState([]);
   const [songs, setSongs] = useState([]);
+  const [genres, setGenres] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   const [editingAlbum, setEditingAlbum] = useState(null);
   const [title, setTitle] = useState('');
@@ -27,20 +30,28 @@ export default function ManageAlbums({ isSuperAdmin }) {
   const [deleting, setDeleting] = useState(false);
 
   const fetchAll = async () => {
+    setLoading(true);
     try {
-      const [albumsRes, artistsRes, songsRes] = await Promise.all([
+      const [albumsRes, artistsRes, songsRes, genresRes] = await Promise.all([
         adminApi.get('/albums'),
         adminApi.get('/albums/artists'),
-        adminApi.get('/songs?limit=250'),
+        adminApi.get('/songs?limit=300'),
+        adminApi.get('/albums/genres'),
       ]);
+      const loadedArtists = artistsRes.data.data || [];
       setAlbums(albumsRes.data.data || []);
-      setArtists(artistsRes.data.data || []);
+      setArtists(loadedArtists);
       setSongs(songsRes.data.data || []);
-      if (artistsRes.data.data?.length > 0 && !artistId) {
-        setArtistId(artistsRes.data.data[0]._id);
-      }
+      setGenres(genresRes.data.data || []);
+      setArtistId((prev) =>
+        prev && loadedArtists.some((a) => a._id === prev)
+          ? prev
+          : loadedArtists[0]?._id || ''
+      );
     } catch (err) {
       showToast(extractApiError(err, 'Failed to load albums.'), 'error');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -241,6 +252,18 @@ export default function ManageAlbums({ isSuperAdmin }) {
             </div>
           </div>
 
+          <SmartCombobox
+            label="Genre / Mood"
+            required
+            placeholder="Search or type album genre..."
+            options={genres.map((g) => ({
+              id: g.name || g,
+              label: g.name || g,
+            }))}
+            value={{ id: genre, label: genre }}
+            onChange={(sel) => setGenre(sel.label)}
+          />
+
           <div>
             <label className="block text-xs text-white/85 mb-1.5">
               Assign Tracks ({selectedSongIds.length} selected)
@@ -289,10 +312,29 @@ export default function ManageAlbums({ isSuperAdmin }) {
       {/* Existing Albums Grid */}
       <div className="xl:col-span-2 space-y-4">
         <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
-          <Disc className="w-5 h-5 text-[#8bd377]" /> Existing Albums (
-          {albums.length})
+          <Disc className="w-5 h-5 text-[#8bd377]" /> Existing Albums
+          {!loading ? ` (${albums.length})` : ''}
         </h2>
 
+        {loading ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 animate-pulse">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={i}
+                className="p-4 rounded-2xl bg-[#004558]/50 border border-[#007577]/35 space-y-3"
+              >
+                <div className="w-full aspect-square rounded-xl bg-[#007577]/55" />
+                <div className="h-4 w-3/4 rounded bg-[#007577]/65" />
+                <div className="h-3 w-1/2 rounded bg-[#007577]/45" />
+                <div className="h-8 w-full rounded-xl bg-[#007577]/40 mt-2" />
+              </div>
+            ))}
+          </div>
+        ) : albums.length === 0 ? (
+          <div className="p-10 text-center rounded-2xl bg-[#004558]/45 border border-[#007577]/40 text-sm text-white/70">
+            No albums created yet.
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
           {albums.map((album) => {
             const count = album.songs?.length || 0;
@@ -305,6 +347,10 @@ export default function ManageAlbums({ isSuperAdmin }) {
                   <img
                     src={album.coverUrl || DEFAULT_COVER}
                     alt={album.title}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = DEFAULT_COVER;
+                    }}
                     className="w-full aspect-square rounded-xl object-cover mb-3 bg-[#081b29] border border-[#007577]/45"
                   />
                   <h3 className="text-sm font-bold text-white truncate">
@@ -339,6 +385,7 @@ export default function ManageAlbums({ isSuperAdmin }) {
             );
           })}
         </div>
+        )}
       </div>
 
       <ConfirmModal

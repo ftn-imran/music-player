@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Play,
@@ -8,7 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
-import api, { DEFAULT_COVER } from '../services/api';
+import api, { DEFAULT_COVER, extractClientError } from '../services/api';
 import { usePlayer } from '../context/PlayerContext';
 import SongRow from '../components/cards/SongRow';
 import MediaCard from '../components/cards/MediaCard';
@@ -25,36 +25,61 @@ export default function Home() {
   const [albums, setAlbums] = useState([]);
   const [artists, setArtists] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const { playSong } = usePlayer();
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const fetchHomeData = async () => {
-      try {
-        const [trendingRes, albumsRes, artistsRes] = await Promise.all([
-          api.get('/songs/trending'),
-          api.get('/albums'),
-          api.get('/albums/artists'),
-        ]);
-        setTrending(trendingRes.data.data || []);
-        setAlbums(albumsRes.data.data || []);
-        setArtists(artistsRes.data.data || []);
-      } catch (error) {
-        console.error('Failed to load home data:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchHomeData();
+  const fetchHomeData = useCallback(async (signal) => {
+    setLoading(true);
+    setError('');
+    try {
+      const [trendingRes, albumsRes, artistsRes] = await Promise.all([
+        api.get('/songs/trending', { signal }),
+        api.get('/albums', { signal }),
+        api.get('/albums/artists', { signal }),
+      ]);
+      setTrending(trendingRes.data.data || []);
+      setAlbums(albumsRes.data.data || []);
+      setArtists(artistsRes.data.data || []);
+    } catch (err) {
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
+      setError(extractClientError(err, 'Failed to load music catalog.'));
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchHomeData(controller.signal);
+    return () => controller.abort();
+  }, [fetchHomeData]);
 
   if (loading) {
     return (
-      <div className="space-y-8">
-        <SkeletonCard count={5} />
-        <SkeletonCard count={5} type="row" />
+      <div className="space-y-8 sm:space-y-10 pb-10">
+        <SkeletonCard type="hero" />
+        <div className="space-y-3">
+          <div className="w-40 h-6 rounded-lg bg-[#007577]/55 animate-pulse" />
+          <SkeletonCard count={6} type="row" />
+        </div>
+        <div className="space-y-3">
+          <div className="w-36 h-6 rounded-lg bg-[#007577]/55 animate-pulse" />
+          <SkeletonCard count={5} type="card" />
+        </div>
       </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <EmptyState
+        title="Unable to load SonicWave"
+        subtitle={error}
+        actionLabel="Try Again"
+        onAction={() => fetchHomeData()}
+      />
     );
   }
 
@@ -70,8 +95,12 @@ export default function Home() {
         <ScrollReveal>
           <div className="relative w-full rounded-2xl sm:rounded-3xl overflow-hidden bg-gradient-to-b sm:bg-gradient-to-r from-[#004558]/90 via-[#004558]/70 to-[#081b29]/95 border border-[#007577]/65 p-5 sm:p-8 flex flex-col sm:flex-row items-center gap-4 sm:gap-6 shadow-2xl">
             <img
-              src={featuredSong.coverUrl || DEFAULT_COVER}
+              src={featuredSong.coverUrl || featuredSong.album?.coverUrl || DEFAULT_COVER}
               alt={featuredSong.title}
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = DEFAULT_COVER;
+              }}
               className="w-36 h-36 sm:w-40 sm:h-40 md:w-44 md:h-44 rounded-2xl object-cover shadow-2xl flex-shrink-0 border border-[#8bd377]/45 transition duration-500 hover:scale-[1.03]"
             />
             <div className="w-full min-w-0 flex-1 space-y-2.5 text-center sm:text-left">
@@ -132,12 +161,12 @@ export default function Home() {
             <>
               <div className="space-y-1">
                 {visibleTrending.map((song, idx) => (
-                  <SongRow
+                  <div
                     key={song._id}
-                    song={song}
-                    index={idx}
-                    songList={trending}
-                  />
+                    className={idx >= INITIAL_TRENDING_LIMIT ? 'animate-page-enter' : ''}
+                  >
+                    <SongRow song={song} index={idx} songList={trending} />
+                  </div>
                 ))}
               </div>
 

@@ -44,12 +44,15 @@ export default function Auth() {
 
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
   const otpRefs = useRef([]);
+  const focusTimerRef = useRef(null);
 
   const [resendTimer, setResendTimer] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
 
   const {
+    user,
+    loading: authLoading,
     login,
     register,
     verifySignupOtp,
@@ -61,6 +64,18 @@ export default function Auth() {
   const navigate = useNavigate();
 
   useEffect(() => {
+    if (!authLoading && user) {
+      navigate('/', { replace: true });
+    }
+  }, [authLoading, user, navigate]);
+
+  useEffect(() => {
+    return () => {
+      if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     if (resendTimer <= 0) return;
     const interval = setInterval(() => {
       setResendTimer((prev) => (prev > 0 ? prev - 1 : 0));
@@ -70,7 +85,8 @@ export default function Auth() {
 
   const resetOtpBoxes = () => {
     setOtpDigits(['', '', '', '', '', '']);
-    setTimeout(() => otpRefs.current[0]?.focus(), 60);
+    if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = setTimeout(() => otpRefs.current[0]?.focus(), 60);
   };
 
   const startOtpFlow = (nextMode) => {

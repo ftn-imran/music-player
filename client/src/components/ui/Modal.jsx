@@ -1,23 +1,16 @@
-import React, { useEffect } from 'react';
+import React, { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import useModalLayer from '../../hooks/useModalLayer';
 
 export default function Modal({ isOpen, onClose, title, children }) {
-  useEffect(() => {
-    if (!isOpen) return;
+  const dialogRef = useRef(null);
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const onEsc = (e) => {
-      if (e.key === 'Escape') onClose?.();
-    };
-    window.addEventListener('keydown', onEsc);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onEsc);
-    };
-  }, [isOpen, onClose]);
+  useModalLayer({
+    isOpen,
+    onEscape: onClose,
+    containerRef: dialogRef,
+  });
 
   if (!isOpen) return null;
 
@@ -29,6 +22,7 @@ export default function Modal({ isOpen, onClose, title, children }) {
       aria-modal="true"
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl sw-modal-card overflow-hidden animate-modal-pop"
       >

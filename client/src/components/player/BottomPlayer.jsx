@@ -32,7 +32,7 @@ export default function BottomPlayer() {
     setRightDrawerTab,
     setIsFullScreen,
   } = usePlayer();
-  const { user, isSongLiked, toggleLikeSong } = useAuth();
+  const { user, isSongLiked, isLikePending, toggleLikeSong } = useAuth();
 
   const openDrawerTab = (tab) => {
     if (rightDrawerOpen && rightDrawerTab === tab) {
@@ -53,6 +53,7 @@ export default function BottomPlayer() {
   }
 
   const liked = isSongLiked(currentSong._id);
+  const likeBusy = isLikePending(currentSong._id);
   const progressPercent =
     duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
@@ -65,7 +66,7 @@ export default function BottomPlayer() {
             width: `${progressPercent}%`,
             background: 'linear-gradient(90deg, #24a67f, #8bd377)',
           }}
-          className="h-full transition-all"
+          className="h-full"
         />
       </div>
 
@@ -74,6 +75,10 @@ export default function BottomPlayer() {
         <img
           src={currentSong.coverUrl || currentSong.album?.coverUrl || DEFAULT_COVER}
           alt={currentSong.title}
+          onError={(e) => {
+            e.currentTarget.onerror = null;
+            e.currentTarget.src = DEFAULT_COVER;
+          }}
           onClick={() => setIsFullScreen(true)}
           className="w-11 h-11 md:w-14 md:h-14 rounded-xl object-cover cursor-pointer hover:scale-105 transition shadow-md flex-shrink-0 border border-[#007577]"
         />
@@ -90,13 +95,19 @@ export default function BottomPlayer() {
         </div>
         {user && (
           <button
+            disabled={likeBusy}
             onClick={() => toggleLikeSong(currentSong)}
-            className={`p-1.5 rounded-full transition flex-shrink-0 ${
+            className={`p-1.5 rounded-full transition flex-shrink-0 disabled:opacity-50 ${
               liked ? 'text-[#f9f871]' : 'text-white/65 hover:text-[#f9f871]'
             }`}
             title="Like Song"
+            aria-label={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
           >
-            <Heart className={`w-4 h-4 ${liked ? 'fill-[#f9f871]' : ''}`} />
+            {likeBusy ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Heart className={`w-4 h-4 ${liked ? 'fill-[#f9f871]' : ''}`} />
+            )}
           </button>
         )}
       </div>

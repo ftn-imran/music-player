@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Trash2, CheckCircle2 } from 'lucide-react';
 import { usePlayer } from '../../context/PlayerContext';
 import { DEFAULT_COVER } from '../../services/api';
+import useModalLayer from '../../hooks/useModalLayer';
 
 export default function RightDrawer() {
   const {
@@ -14,6 +15,24 @@ export default function RightDrawer() {
     rightDrawerTab,
     setRightDrawerTab,
   } = usePlayer();
+  const drawerRef = useRef(null);
+  const [isMobileDrawer, setIsMobileDrawer] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1280 : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1279px)');
+    const update = (e) => setIsMobileDrawer(e.matches);
+    setIsMobileDrawer(mq.matches);
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+
+  useModalLayer({
+    isOpen: Boolean(rightDrawerOpen && isMobileDrawer),
+    onEscape: () => setRightDrawerOpen(false),
+    containerRef: drawerRef,
+  });
 
   if (!rightDrawerOpen) return null;
 
@@ -71,8 +90,12 @@ export default function RightDrawer() {
                       className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer"
                     >
                       <img
-                        src={song.coverUrl || DEFAULT_COVER}
+                        src={song.coverUrl || song.album?.coverUrl || DEFAULT_COVER}
                         alt={song.title}
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = DEFAULT_COVER;
+                        }}
                         className="w-9 h-9 rounded-lg object-cover flex-shrink-0"
                       />
                       <div className="min-w-0">
@@ -126,6 +149,10 @@ export default function RightDrawer() {
                 <img
                   src={currentSong.artist.avatarUrl || DEFAULT_COVER}
                   alt={currentSong.artist.name}
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = DEFAULT_COVER;
+                  }}
                   className="w-full h-44 rounded-2xl object-cover border border-[#007577]"
                 />
                 <div>
@@ -159,12 +186,20 @@ export default function RightDrawer() {
         {drawerInner}
       </aside>
 
-      <div className="fixed inset-0 z-50 xl:hidden flex justify-end">
+      <div
+        className="fixed inset-0 z-50 xl:hidden flex justify-end"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Queue, lyrics, and artist panel"
+      >
         <div
           onClick={() => setRightDrawerOpen(false)}
           className="fixed inset-0 bg-[#081b29]/80 backdrop-blur-sm"
         />
-        <aside className="relative w-80 max-w-[85vw] border-l border-[#007577]/60 h-full z-10 shadow-2xl">
+        <aside
+          ref={drawerRef}
+          className="relative w-80 max-w-[85vw] border-l border-[#007577]/60 h-full z-10 shadow-2xl"
+        >
           {drawerInner}
         </aside>
       </div>

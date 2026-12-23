@@ -24,6 +24,14 @@ const connectRedis = async () => {
       console.log('Redis Connected: Successfully');
     });
 
+    redisClient.on('reconnecting', () => {
+      isRedisConnected = false;
+    });
+
+    redisClient.on('end', () => {
+      isRedisConnected = false;
+    });
+
     await redisClient.connect();
   } catch (error) {
     isRedisConnected = false;

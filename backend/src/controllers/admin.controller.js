@@ -8,15 +8,91 @@ import Playlist from '../models/Playlist.model.js';
 import PlayHistory from '../models/PlayHistory.model.js';
 import {
   getLocalFileUrl,
+  normalizeMediaUrl,
   deleteLocalFile,
   deleteLocalFiles,
+  deleteUploadedFile,
 } from '../config/storage.js';
-import { isRedisConnected, redisClient } from '../config/redis.js';
-import { invalidateCache } from '../utils/redisCache.js';
+import { isRedisConnected } from '../config/redis.js';
+import { invalidateCache, countRedisKeys } from '../utils/redisCache.js';
+import { escapeRegex } from '../utils/validators.js';
+import {
+  serializeUser,
+  serializeSong,
+  serializeArtist,
+  serializeAlbum,
+  SONG_INTERNAL_EXCLUSION,
+  USER_SENSITIVE_EXCLUSION,
+} from '../utils/serializers.js';
 import ApiError from '../utils/ApiError.js';
 import ApiResponse from '../utils/ApiResponse.js';
 
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+
+const parsePositiveDuration = (value, fallback = 180) => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0 || num > 86400) {
+    throw new ApiError(400, 'Duration must be a positive number of seconds (1–86400).');
+  }
+  return Math.round(num);
+};
+
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
+
+const parseThemeColor = (value, fallback = '#24a67f') => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const candidate = String(value).trim();
+  if (!HEX_COLOR_REGEX.test(candidate)) {
+    throw new ApiError(400, 'Theme color must be a valid 6-digit hex color (e.g. #24a67f).');
+  }
+  return candidate;
+};
+
+const parseReleaseYear = (value, fallback = new Date().getFullYear()) => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const num = Number(value);
+  const maxYear = new Date().getFullYear() + 2;
+  if (!Number.isInteger(num) || num < 1900 || num > maxYear) {
+    throw new ApiError(400, `Release year must be between 1900 and ${maxYear}.`);
+  }
+  return num;
+};
+
+const parseAndValidateSongIds = async (rawSongIds) => {
+  let parsed = [];
+  if (rawSongIds === undefined || rawSongIds === null || rawSongIds === '') {
+    return parsed;
+  }
+
+  if (Array.isArray(rawSongIds)) {
+    parsed = rawSongIds;
+  } else {
+    try {
+      const json = JSON.parse(rawSongIds);
+      if (!Array.isArray(json)) {
+        throw new Error('songIds must be an array');
+      }
+      parsed = json;
+    } catch {
+      throw new ApiError(400, 'songIds must be a valid JSON array of track IDs.');
+    }
+  }
+
+  const uniqueIds = [...new Set(parsed.map((id) => String(id).trim()).filter(Boolean))];
+  if (uniqueIds.some((id) => !mongoose.Types.ObjectId.isValid(id))) {
+    throw new ApiError(400, 'One or more track IDs in songIds are invalid.');
+  }
+
+  if (uniqueIds.length > 0) {
+    const existingCount = await Song.countDocuments({ _id: { $in: uniqueIds } });
+    if (existingCount !== uniqueIds.length) {
+      throw new ApiError(400, 'One or more selected tracks do not exist.');
+    }
+  }
+
+  return uniqueIds;
+};
 
 // Validate IANA timezone so MongoDB $dateToString and JS date keys never drift
 const resolveValidTimezone = (requestedTz) => {
@@ -71,7 +147,7 @@ const resolveOrCreateArtist = async (artistInput) => {
     if (existingById) return existingById;
   }
 
-  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegex(value);
   let artist = await Artist.findOne({
     name: { $regex: `^${escaped}$`, $options: 'i' },
   });
@@ -97,7 +173,7 @@ const resolveOrCreateAlbum = async (
     if (existingById) return existingById;
   }
 
-  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegex(value);
   let album = await Album.findOne({
     title: { $regex: `^${escaped}$`, $options: 'i' },
   });
@@ -118,7 +194,11 @@ const resolveOrCreateAlbum = async (
 // Find or auto-create a Genre document
 const resolveOrCreateGenre = async (genreInput) => {
   const value = String(genreInput || 'Bollywood').trim() || 'Bollywood';
-  const slug = value.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const rawSlug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  const slug = rawSlug || encodeURIComponent(value.toLowerCase()).slice(0, 60);
 
   let genreDoc = await Genre.findOne({ slug });
   if (!genreDoc) {
@@ -150,13 +230,14 @@ export const getDashboardStats = async (req, res, next) => {
       Artist.countDocuments(),
       User.countDocuments(),
       Song.find()
+        .select(SONG_INTERNAL_EXCLUSION)
         .populate('artist', 'name avatarUrl')
         .populate('album', 'title coverUrl')
         .sort({ playsCount: -1 })
         .limit(5)
         .lean(),
       User.find()
-        .select('name email avatarUrl role isActive createdAt')
+        .select('name email avatarUrl role isActive isEmailVerified createdAt')
         .sort({ createdAt: -1 })
         .limit(10)
         .lean(),
@@ -260,11 +341,7 @@ export const getDashboardStats = async (req, res, next) => {
         : bucket;
     });
 
-    let redisKeysCount = 0;
-    if (isRedisConnected && redisClient) {
-      const keys = await redisClient.keys('*');
-      redisKeysCount = keys.length;
-    }
+    const redisKeysCount = await countRedisKeys('*');
 
     res.status(200).json(
       new ApiResponse(200, {
@@ -274,10 +351,20 @@ export const getDashboardStats = async (req, res, next) => {
         totalArtists,
         totalUsers,
         totalPlays,
-        topSongs,
+        topSongs: topSongs.map(serializeSong),
         dailyActivity,
-        topActiveUsers: topActiveUsersAgg,
-        topNewUsers,
+        topActiveUsers: topActiveUsersAgg.map((u) => ({
+          _id: u._id,
+          name: u.name,
+          email: u.email,
+          avatarUrl: normalizeMediaUrl(u.avatarUrl),
+          role: u.role,
+          streamCount: u.streamCount,
+          lastActive: u.lastActive,
+        })),
+        topNewUsers: topNewUsers.map((u) =>
+          serializeUser(u, { includeLikedSongs: false })
+        ),
         redisStatus: {
           connected: isRedisConnected,
           cachedKeys: redisKeysCount,
@@ -292,6 +379,9 @@ export const getDashboardStats = async (req, res, next) => {
 // 2. Live Unique Track Title Check
 export const checkTrackTitle = async (req, res, next) => {
   try {
+    if (req.query.title !== undefined && typeof req.query.title !== 'string') {
+      throw new ApiError(400, 'Invalid title query parameter');
+    }
     const title = String(req.query.title || '').trim();
     const excludeId = req.query.excludeId;
 
@@ -358,14 +448,17 @@ export const uploadSong = async (req, res, next) => {
       coverUrl
     );
 
+    const validReleaseYear = parseReleaseYear(releaseYear);
+    const validDuration = parsePositiveDuration(duration, 180);
+
     const song = await Song.create({
       title: cleanTitle,
       titleLower: cleanTitle.toLowerCase(),
       artist: resolvedArtist._id,
       album: resolvedAlbum ? resolvedAlbum._id : null,
       genre: resolvedGenre,
-      releaseYear: Number(releaseYear) || new Date().getFullYear(),
-      duration: Number(duration) || 180,
+      releaseYear: validReleaseYear,
+      duration: validDuration,
       audioUrl,
       audioFileName: audioFile.filename,
       coverUrl,
@@ -381,15 +474,16 @@ export const uploadSong = async (req, res, next) => {
     await invalidateCache('*');
 
     const populated = await Song.findById(song._id)
+      .select(SONG_INTERNAL_EXCLUSION)
       .populate('artist', 'name avatarUrl')
       .populate('album', 'title coverUrl');
 
     res
       .status(201)
-      .json(new ApiResponse(201, populated, 'Track uploaded successfully'));
+      .json(new ApiResponse(201, serializeSong(populated), 'Track uploaded successfully'));
   } catch (error) {
-    if (audioFile) deleteLocalFile(getLocalFileUrl(req, 'audio', audioFile.filename));
-    if (coverFile) deleteLocalFile(getLocalFileUrl(req, 'covers', coverFile.filename));
+    if (audioFile) deleteUploadedFile(audioFile);
+    if (coverFile) deleteUploadedFile(coverFile);
     next(error);
   }
 };
@@ -410,6 +504,7 @@ export const updateSong = async (req, res, next) => {
       albumName,
       genre,
       releaseYear,
+      duration,
       lyrics,
     } = req.body;
 
@@ -469,22 +564,28 @@ export const updateSong = async (req, res, next) => {
       }
     }
 
-    if (releaseYear) song.releaseYear = Number(releaseYear);
-    if (lyrics !== undefined) song.lyrics = lyrics;
+    if (releaseYear !== undefined && releaseYear !== '') {
+      song.releaseYear = parseReleaseYear(releaseYear, song.releaseYear);
+    }
+    if (duration !== undefined && duration !== '') {
+      song.duration = parsePositiveDuration(duration, song.duration);
+    }
+    if (lyrics !== undefined) song.lyrics = String(lyrics);
 
     await song.save();
     await invalidateCache('*');
 
     const populated = await Song.findById(song._id)
+      .select(SONG_INTERNAL_EXCLUSION)
       .populate('artist', 'name avatarUrl')
       .populate('album', 'title coverUrl');
 
     res
       .status(200)
-      .json(new ApiResponse(200, populated, 'Track updated successfully'));
+      .json(new ApiResponse(200, serializeSong(populated), 'Track updated successfully'));
   } catch (error) {
     if (newCoverFile) {
-      deleteLocalFile(getLocalFileUrl(req, 'covers', newCoverFile.filename));
+      deleteUploadedFile(newCoverFile);
     }
     next(error);
   }
@@ -500,7 +601,18 @@ export const deleteSong = async (req, res, next) => {
     const song = await Song.findById(req.params.id);
     if (!song) throw new ApiError(404, 'Track not found');
 
-    deleteLocalFiles([song.audioUrl, song.coverUrl]);
+    // Preserve cover file if an auto-created album or another song still shares its URL
+    const filesToDelete = [song.audioUrl];
+    if (song.coverUrl) {
+      const [albumUsesCover, otherSongUsesCover] = await Promise.all([
+        Album.exists({ coverUrl: song.coverUrl }),
+        Song.exists({ _id: { $ne: song._id }, coverUrl: song.coverUrl }),
+      ]);
+      if (!albumUsesCover && !otherSongUsesCover) {
+        filesToDelete.push(song.coverUrl);
+      }
+    }
+    deleteLocalFiles(filesToDelete);
 
     await Promise.all([
       song.album
@@ -553,9 +665,11 @@ export const createArtist = async (req, res, next) => {
     });
 
     await invalidateCache('*');
-    res.status(201).json(new ApiResponse(201, artist, 'Artist created successfully'));
+    res
+      .status(201)
+      .json(new ApiResponse(201, serializeArtist(artist), 'Artist created successfully'));
   } catch (error) {
-    if (req.file) deleteLocalFile(getLocalFileUrl(req, 'avatars', req.file.filename));
+    if (req.file) deleteUploadedFile(req.file);
     next(error);
   }
 };
@@ -588,9 +702,11 @@ export const updateArtist = async (req, res, next) => {
     await artist.save();
     await invalidateCache('*');
 
-    res.status(200).json(new ApiResponse(200, artist, 'Artist updated successfully'));
+    res
+      .status(200)
+      .json(new ApiResponse(200, serializeArtist(artist), 'Artist updated successfully'));
   } catch (error) {
-    if (req.file) deleteLocalFile(getLocalFileUrl(req, 'avatars', req.file.filename));
+    if (req.file) deleteUploadedFile(req.file);
     next(error);
   }
 };
@@ -603,6 +719,23 @@ export const deleteArtist = async (req, res, next) => {
 
     const artist = await Artist.findById(req.params.id);
     if (!artist) throw new ApiError(404, 'Artist not found');
+
+    const [songCount, albumCount] = await Promise.all([
+      Song.countDocuments({ artist: artist._id }),
+      Album.countDocuments({ artist: artist._id }),
+    ]);
+
+    if (songCount > 0 || albumCount > 0) {
+      const refs = [];
+      if (songCount > 0) refs.push(`${songCount} ${songCount === 1 ? 'track' : 'tracks'}`);
+      if (albumCount > 0) refs.push(`${albumCount} ${albumCount === 1 ? 'album' : 'albums'}`);
+      throw new ApiError(
+        409,
+        `Cannot delete "${artist.name}" because they are still linked to ${refs.join(
+          ' and '
+        )}. Reassign or delete those items first.`
+      );
+    }
 
     deleteLocalFile(artist.avatarUrl);
     await artist.deleteOne();
@@ -618,49 +751,63 @@ export const deleteArtist = async (req, res, next) => {
 export const createAlbum = async (req, res, next) => {
   try {
     const { title, artistId, releaseYear, genre, themeColor, songIds } = req.body;
-    if (!title || !artistId) {
+    if (!title || !String(title).trim() || !artistId) {
       throw new ApiError(400, 'Album title and artist are required');
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(artistId)) {
+      throw new ApiError(400, 'Invalid artist ID');
+    }
+
+    const artistExists = await Artist.exists({ _id: artistId });
+    if (!artistExists) {
+      throw new ApiError(404, 'Selected artist not found');
     }
 
     if (req.file && req.file.size > MAX_IMAGE_BYTES) {
       throw new ApiError(400, 'Album cover must be less than 2MB');
     }
 
+    const parsedSongs = await parseAndValidateSongIds(songIds);
+    const validReleaseYear = parseReleaseYear(releaseYear);
+    const resolvedGenre = await resolveOrCreateGenre(genre);
+
     const coverUrl = req.file
       ? getLocalFileUrl(req, 'covers', req.file.filename)
       : '';
-
-    let parsedSongs = [];
-    if (songIds) {
-      parsedSongs = Array.isArray(songIds) ? songIds : JSON.parse(songIds);
-    }
-
-    const resolvedGenre = await resolveOrCreateGenre(genre);
 
     const album = await Album.create({
       title: String(title).trim(),
       artist: artistId,
       coverUrl,
-      releaseYear: Number(releaseYear) || new Date().getFullYear(),
+      releaseYear: validReleaseYear,
       genre: resolvedGenre,
-      themeColor: themeColor || '#24a67f',
+      themeColor: parseThemeColor(themeColor),
       songs: parsedSongs,
     });
 
     if (parsedSongs.length > 0) {
-      await Song.updateMany(
-        { _id: { $in: parsedSongs } },
-        { $set: { album: album._id } }
-      );
+      await Promise.all([
+        Album.updateMany(
+          { _id: { $ne: album._id }, songs: { $in: parsedSongs } },
+          { $pull: { songs: { $in: parsedSongs } } }
+        ),
+        Song.updateMany(
+          { _id: { $in: parsedSongs } },
+          { $set: { album: album._id } }
+        ),
+      ]);
     }
 
     await invalidateCache('*');
     const populated = await Album.findById(album._id)
       .populate('artist', 'name avatarUrl')
       .populate('songs', 'title');
-    res.status(201).json(new ApiResponse(201, populated, 'Album created successfully'));
+    res
+      .status(201)
+      .json(new ApiResponse(201, serializeAlbum(populated), 'Album created successfully'));
   } catch (error) {
-    if (req.file) deleteLocalFile(getLocalFileUrl(req, 'covers', req.file.filename));
+    if (req.file) deleteUploadedFile(req.file);
     next(error);
   }
 };
@@ -679,27 +826,47 @@ export const updateAlbum = async (req, res, next) => {
       throw new ApiError(400, 'Album cover must be less than 2MB');
     }
 
-    if (req.file) {
-      if (album.coverUrl) deleteLocalFile(album.coverUrl);
-      album.coverUrl = getLocalFileUrl(req, 'covers', req.file.filename);
+    if (artistId !== undefined && artistId !== '') {
+      if (!mongoose.Types.ObjectId.isValid(artistId)) {
+        throw new ApiError(400, 'Invalid artist ID');
+      }
+      const artistExists = await Artist.exists({ _id: artistId });
+      if (!artistExists) {
+        throw new ApiError(404, 'Selected artist not found');
+      }
+      album.artist = artistId;
     }
 
     if (title && String(title).trim()) album.title = String(title).trim();
-    if (artistId) album.artist = artistId;
-    if (releaseYear) album.releaseYear = Number(releaseYear);
+    if (releaseYear !== undefined && releaseYear !== '') {
+      album.releaseYear = parseReleaseYear(releaseYear, album.releaseYear);
+    }
     if (genre) album.genre = await resolveOrCreateGenre(genre);
-    if (themeColor) album.themeColor = themeColor;
+    if (themeColor !== undefined && themeColor !== '') {
+      album.themeColor = parseThemeColor(themeColor, album.themeColor);
+    }
 
     if (songIds !== undefined) {
-      const parsedSongs = Array.isArray(songIds) ? songIds : JSON.parse(songIds);
+      const parsedSongs = await parseAndValidateSongIds(songIds);
       await Song.updateMany({ album: album._id }, { $set: { album: null } });
       if (parsedSongs.length > 0) {
-        await Song.updateMany(
-          { _id: { $in: parsedSongs } },
-          { $set: { album: album._id } }
-        );
+        await Promise.all([
+          Album.updateMany(
+            { _id: { $ne: album._id }, songs: { $in: parsedSongs } },
+            { $pull: { songs: { $in: parsedSongs } } }
+          ),
+          Song.updateMany(
+            { _id: { $in: parsedSongs } },
+            { $set: { album: album._id } }
+          ),
+        ]);
       }
       album.songs = parsedSongs;
+    }
+
+    if (req.file) {
+      if (album.coverUrl) deleteLocalFile(album.coverUrl);
+      album.coverUrl = getLocalFileUrl(req, 'covers', req.file.filename);
     }
 
     await album.save();
@@ -709,9 +876,11 @@ export const updateAlbum = async (req, res, next) => {
       .populate('artist', 'name avatarUrl')
       .populate('songs', 'title');
 
-    res.status(200).json(new ApiResponse(200, populated, 'Album updated successfully'));
+    res
+      .status(200)
+      .json(new ApiResponse(200, serializeAlbum(populated), 'Album updated successfully'));
   } catch (error) {
-    if (req.file) deleteLocalFile(getLocalFileUrl(req, 'covers', req.file.filename));
+    if (req.file) deleteUploadedFile(req.file);
     next(error);
   }
 };
@@ -741,12 +910,18 @@ export const getAllUsers = async (req, res, next) => {
   try {
     const { search } = req.query;
     const filter = {};
-    if (search && String(search).trim()) {
-      const q = String(search).trim();
-      filter.$or = [
-        { name: { $regex: q, $options: 'i' } },
-        { email: { $regex: q, $options: 'i' } },
-      ];
+    if (search !== undefined && search !== '') {
+      if (typeof search !== 'string') {
+        throw new ApiError(400, 'Invalid search query parameter');
+      }
+      const trimmedSearch = search.trim();
+      if (trimmedSearch) {
+        const q = escapeRegex(trimmedSearch);
+        filter.$or = [
+          { name: { $regex: q, $options: 'i' } },
+          { email: { $regex: q, $options: 'i' } },
+        ];
+      }
     }
 
     const [users, topNewUsers] = await Promise.all([
@@ -755,7 +930,7 @@ export const getAllUsers = async (req, res, next) => {
         .sort({ createdAt: -1 })
         .lean(),
       User.find()
-        .select('name email avatarUrl role isActive createdAt')
+        .select('name email avatarUrl role isActive isEmailVerified createdAt')
         .sort({ createdAt: -1 })
         .limit(10)
         .lean(),
@@ -763,7 +938,18 @@ export const getAllUsers = async (req, res, next) => {
 
     res
       .status(200)
-      .json(new ApiResponse(200, { users, topNewUsers }, 'Users list fetched'));
+      .json(
+        new ApiResponse(
+          200,
+          {
+            users: users.map((u) => serializeUser(u, { includeLikedSongs: false })),
+            topNewUsers: topNewUsers.map((u) =>
+              serializeUser(u, { includeLikedSongs: false })
+            ),
+          },
+          'Users list fetched'
+        )
+      );
   } catch (error) {
     next(error);
   }
@@ -776,9 +962,7 @@ export const updateUserRoleOrStatus = async (req, res, next) => {
     }
 
     const { role, isActive } = req.body;
-    const user = await User.findById(req.params.id).select(
-      '-password -refreshToken -otpHash'
-    );
+    const user = await User.findById(req.params.id).select(USER_SENSITIVE_EXCLUSION);
     if (!user) throw new ApiError(404, 'User not found');
 
     if (user.role === 'superadmin') {
@@ -793,13 +977,33 @@ export const updateUserRoleOrStatus = async (req, res, next) => {
     }
 
     if (isActive !== undefined) {
-      user.isActive = Boolean(isActive);
+      if (typeof isActive === 'boolean') {
+        user.isActive = isActive;
+      } else if (String(isActive).toLowerCase() === 'true') {
+        user.isActive = true;
+      } else if (String(isActive).toLowerCase() === 'false') {
+        user.isActive = false;
+      } else {
+        throw new ApiError(400, 'isActive must be a boolean value.');
+      }
+
+      if (!user.isActive) {
+        user.refreshTokenHashes = [];
+        user.adminRefreshTokenHashes = [];
+      }
     }
 
     await user.save({ validateBeforeSave: false });
-    await invalidateCache('admin:stats*');
 
-    res.status(200).json(new ApiResponse(200, user, 'User updated successfully'));
+    res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          serializeUser(user, { includeLikedSongs: false }),
+          'User updated successfully'
+        )
+      );
   } catch (error) {
     next(error);
   }

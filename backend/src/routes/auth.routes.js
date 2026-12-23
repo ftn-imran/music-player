@@ -13,9 +13,16 @@ import {
   getCurrentUser,
   logoutUser,
 } from '../controllers/auth.controller.js';
-import { verifyJWT } from '../middlewares/auth.middleware.js';
-import { uploadMedia } from '../middlewares/upload.middleware.js';
-import { authRateLimiter, otpRateLimiter } from '../middlewares/rateLimit.middleware.js';
+import { verifyJWT, optionalVerifyJWT } from '../middlewares/auth.middleware.js';
+import {
+  uploadImage,
+  validateUploadedMagicBytes,
+} from '../middlewares/upload.middleware.js';
+import {
+  authRateLimiter,
+  otpRateLimiter,
+  refreshRateLimiter,
+} from '../middlewares/rateLimit.middleware.js';
 
 const router = Router();
 
@@ -26,13 +33,19 @@ router.post('/forgot-password', authRateLimiter, forgotPassword);
 router.post('/verify-otp', otpRateLimiter, verifySignupOtp);
 router.post('/resend-otp', otpRateLimiter, resendOtp);
 router.post('/reset-password', otpRateLimiter, resetPasswordWithOtp);
-router.post('/refresh-token', refreshAccessToken);
+router.post('/refresh-token', refreshRateLimiter, refreshAccessToken);
 
 // Authenticated User Account Routes
 router.get('/me', verifyJWT, getCurrentUser);
-router.put('/profile', verifyJWT, uploadMedia.single('avatar'), updateUserProfile);
+router.put(
+  '/profile',
+  verifyJWT,
+  uploadImage.single('avatar'),
+  validateUploadedMagicBytes,
+  updateUserProfile
+);
 router.put('/change-password', verifyJWT, changeUserPassword);
 router.delete('/account', verifyJWT, deleteUserAccount);
-router.post('/logout', verifyJWT, logoutUser);
+router.post('/logout', optionalVerifyJWT, logoutUser);
 
 export default router;

@@ -12,6 +12,7 @@ export default function ManageSongs({ isSuperAdmin }) {
   const [artists, setArtists] = useState([]);
   const [albums, setAlbums] = useState([]);
   const [genres, setGenres] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSong, setEditingSong] = useState(null);
@@ -20,9 +21,10 @@ export default function ManageSongs({ isSuperAdmin }) {
   const [deleting, setDeleting] = useState(false);
 
   const fetchAll = async () => {
+    setLoading(true);
     try {
       const [songsRes, artistsRes, albumsRes, genresRes] = await Promise.all([
-        adminApi.get('/songs?limit=250'),
+        adminApi.get('/songs?limit=300'),
         adminApi.get('/albums/artists'),
         adminApi.get('/albums'),
         adminApi.get('/albums/genres'),
@@ -33,6 +35,8 @@ export default function ManageSongs({ isSuperAdmin }) {
       setGenres(genresRes.data.data || []);
     } catch (err) {
       showToast(extractApiError(err, 'Failed to fetch tracks.'), 'error');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -97,15 +101,34 @@ export default function ManageSongs({ isSuperAdmin }) {
         />
       </div>
 
-      <SongsTable
-        songs={filteredSongs}
-        canDelete={isSuperAdmin}
-        onEdit={(song) => {
-          setEditingSong(song);
-          setIsModalOpen(true);
-        }}
-        onDelete={(song) => setSongToDelete(song)}
-      />
+      {loading ? (
+        <div className="rounded-2xl bg-[#004558]/50 border border-[#007577]/40 p-4 space-y-3 animate-pulse">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 flex-1">
+                <div className="w-9 h-9 rounded-xl bg-[#007577]/55" />
+                <div className="w-10 h-10 rounded-lg bg-[#007577]/50" />
+                <div className="space-y-2 flex-1 max-w-xs">
+                  <div className="h-3.5 w-3/4 rounded bg-[#007577]/65" />
+                  <div className="h-3 w-1/2 rounded bg-[#007577]/45" />
+                </div>
+              </div>
+              <div className="h-4 w-16 rounded bg-[#007577]/45 hidden sm:block" />
+              <div className="h-8 w-20 rounded-lg bg-[#007577]/45" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <SongsTable
+          songs={filteredSongs}
+          canDelete={isSuperAdmin}
+          onEdit={(song) => {
+            setEditingSong(song);
+            setIsModalOpen(true);
+          }}
+          onDelete={(song) => setSongToDelete(song)}
+        />
+      )}
 
       <SongFormModal
         isOpen={isModalOpen}

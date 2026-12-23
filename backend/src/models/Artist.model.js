@@ -4,7 +4,7 @@ const artistSchema = new mongoose.Schema(
   {
     name: {
       type: String,
-      required: [true, 'Artist name zaroori hai'],
+      required: [true, 'Artist name is required'],
       trim: true,
     },
     bio: {

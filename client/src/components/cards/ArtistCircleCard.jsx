@@ -13,6 +13,10 @@ export default function ArtistCircleCard({ artist, onClick }) {
         <img
           src={artist.avatarUrl || DEFAULT_COVER}
           alt={artist.name}
+          onError={(e) => {
+            e.currentTarget.onerror = null;
+            e.currentTarget.src = DEFAULT_COVER;
+          }}
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
         />
       </div>

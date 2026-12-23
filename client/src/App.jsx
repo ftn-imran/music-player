@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { ToastProvider } from './context/ToastContext';
 import { AuthProvider } from './context/AuthContext';
 import { PlayerProvider } from './context/PlayerContext';
@@ -36,6 +36,7 @@ export default function App() {
                 <Route path="/liked" element={<LikedSongs />} />
                 <Route path="/history" element={<History />} />
                 <Route path="/auth" element={<Auth />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>
           </PlayerProvider>

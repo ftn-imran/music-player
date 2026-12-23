@@ -1,48 +1,143 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import api from '../services/api';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
+import api, { bumpClientAuthEpoch, extractClientError } from '../services/api';
+import { useToast } from './ToastContext';
 
 const AuthContext = createContext();
 
+const saveTokens = (accessToken, refreshToken) => {
+  if (accessToken) localStorage.setItem('accessToken', accessToken);
+  if (refreshToken) localStorage.setItem('refreshToken', refreshToken);
+};
+
+const clearTokens = () => {
+  bumpClientAuthEpoch();
+  localStorage.removeItem('accessToken');
+  localStorage.removeItem('refreshToken');
+};
+
 export const AuthProvider = ({ children }) => {
+  const { showToast } = useToast();
   const [user, setUser] = useState(null);
   const [likedSongs, setLikedSongs] = useState([]);
   const [playlists, setPlaylists] = useState([]);
+  const [likingIds, setLikingIds] = useState(() => new Set());
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState('');
 
-  const fetchProfileAndPlaylists = async () => {
-    try {
-      const token = localStorage.getItem('accessToken');
-      if (!token) {
-        setLoading(false);
-        return;
-      }
-      const [meRes, playlistsRes] = await Promise.all([
-        api.get('/auth/me'),
-        api.get('/playlists'),
-      ]);
-      setUser(meRes.data.data);
-      setLikedSongs(meRes.data.data.likedSongs || []);
-      setPlaylists(playlistsRes.data.data || []);
-    } catch (error) {
-      localStorage.removeItem('accessToken');
-      setUser(null);
-    } finally {
-      setLoading(false);
+  const isMountedRef = useRef(true);
+  const initFetchedRef = useRef(false);
+  const inFlightAuthRef = useRef(null);
+
+  const resetAuthState = useCallback(() => {
+    clearTokens();
+    setUser(null);
+    setLikedSongs([]);
+    setPlaylists([]);
+    setAuthError('');
+  }, []);
+
+  const fetchProfileAndPlaylists = useCallback(async () => {
+    if (inFlightAuthRef.current) {
+      return inFlightAuthRef.current;
     }
-  };
+
+    const token = localStorage.getItem('accessToken');
+    const refreshToken = localStorage.getItem('refreshToken');
+    if (!token && !refreshToken) {
+      if (isMountedRef.current) setLoading(false);
+      return null;
+    }
+
+    const requestPromise = (async () => {
+      try {
+        const [meRes, playlistsRes] = await Promise.all([
+          api.get('/auth/me'),
+          api.get('/playlists'),
+        ]);
+        if (isMountedRef.current) {
+          setUser(meRes.data.data);
+          setLikedSongs((meRes.data.data?.likedSongs || []).filter(Boolean));
+          setPlaylists(playlistsRes.data.data || []);
+          setAuthError('');
+        }
+        return meRes.data.data;
+      } catch (error) {
+        if (
+          error?.code === 'ERR_CANCELED' ||
+          error?.name === 'CanceledError' ||
+          error?.code === 'ERR_AUTH_STALE'
+        ) {
+          return null;
+        }
+
+        const status = error?.response?.status;
+        if (status === 401 || status === 403) {
+          if (isMountedRef.current) resetAuthState();
+        } else {
+          // Keep existing session & tokens intact on 429, 5xx, or transient network errors
+          const msg =
+            status === 429
+              ? 'Too many requests right now. Your session is still active — please retry in a moment.'
+              : extractClientError(
+                  error,
+                  'Could not verify your profile right now. Keeping your session active.'
+                );
+          if (isMountedRef.current) {
+            setAuthError(msg);
+            showToast(msg, 'error');
+          }
+        }
+        return null;
+      } finally {
+        inFlightAuthRef.current = null;
+        if (isMountedRef.current) setLoading(false);
+      }
+    })();
+
+    inFlightAuthRef.current = requestPromise;
+    return requestPromise;
+  }, [resetAuthState, showToast]);
 
   useEffect(() => {
-    fetchProfileAndPlaylists();
-  }, []);
+    isMountedRef.current = true;
+    // StrictMode-safe single initialization: mount #2 skips firing duplicate /auth/me & /playlists calls
+    if (!initFetchedRef.current) {
+      initFetchedRef.current = true;
+      fetchProfileAndPlaylists();
+    }
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, [fetchProfileAndPlaylists]);
+
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      resetAuthState();
+    };
+    window.addEventListener('sonicwave-auth-expired', handleAuthExpired);
+    return () => window.removeEventListener('sonicwave-auth-expired', handleAuthExpired);
+  }, [resetAuthState]);
 
   const login = async (email, password) => {
     const res = await api.post('/auth/login', { email, password });
-    const { user: loggedUser, accessToken } = res.data.data;
-    localStorage.setItem('accessToken', accessToken);
+    const { user: loggedUser, accessToken, refreshToken } = res.data.data;
+    saveTokens(accessToken, refreshToken);
     setUser(loggedUser);
-    setLikedSongs(loggedUser.likedSongs || []);
-    const plRes = await api.get('/playlists');
-    setPlaylists(plRes.data.data || []);
+    setLikedSongs((loggedUser.likedSongs || []).filter(Boolean));
+    setAuthError('');
+    try {
+      const plRes = await api.get('/playlists');
+      setPlaylists(plRes.data.data || []);
+    } catch {
+      setPlaylists([]);
+    }
     return loggedUser;
   };
 
@@ -53,11 +148,12 @@ export const AuthProvider = ({ children }) => {
 
   const verifySignupOtp = async (email, otp) => {
     const res = await api.post('/auth/verify-otp', { email, otp });
-    const { user: verifiedUser, accessToken } = res.data.data;
-    localStorage.setItem('accessToken', accessToken);
+    const { user: verifiedUser, accessToken, refreshToken } = res.data.data;
+    saveTokens(accessToken, refreshToken);
     setUser(verifiedUser);
     setLikedSongs([]);
     setPlaylists([]);
+    setAuthError('');
     return verifiedUser;
   };
 
@@ -93,43 +189,59 @@ export const AuthProvider = ({ children }) => {
       currentPassword,
       newPassword,
     });
+    const { accessToken, refreshToken } = res.data?.data || {};
+    saveTokens(accessToken, refreshToken);
     return res.data;
   };
 
   const deleteAccount = async () => {
     const res = await api.delete('/auth/account');
-    localStorage.removeItem('accessToken');
-    setUser(null);
-    setLikedSongs([]);
-    setPlaylists([]);
+    resetAuthState();
     return res.data;
   };
 
   const logout = async () => {
+    bumpClientAuthEpoch();
+    const refreshToken = localStorage.getItem('refreshToken');
     try {
-      await api.post('/auth/logout');
-    } catch (e) {
+      await api.post('/auth/logout', { refreshToken });
+    } catch {
       // Ignore network errors on logout
     }
-    localStorage.removeItem('accessToken');
-    setUser(null);
-    setLikedSongs([]);
-    setPlaylists([]);
+    resetAuthState();
   };
 
   const toggleLikeSong = async (song) => {
-    if (!user) return false;
+    const songId = song?._id;
+    if (!user || !songId || likingIds.has(songId)) return false;
+
+    setLikingIds((prev) => {
+      const next = new Set(prev);
+      next.add(songId);
+      return next;
+    });
+
     try {
-      const res = await api.post(`/songs/${song._id}/like`);
-      setLikedSongs(res.data.data.likedSongs || []);
+      const res = await api.post(`/songs/${songId}/like`);
+      setLikedSongs((res.data.data.likedSongs || []).filter(Boolean));
       return res.data.data.liked;
     } catch (error) {
-      return false;
+      showToast(extractClientError(error, 'Failed to update liked songs.'), 'error');
+      return null;
+    } finally {
+      setLikingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(songId);
+        return next;
+      });
     }
   };
 
+  const isLikePending = (songId) => Boolean(songId && likingIds.has(songId));
+
   const isSongLiked = (songId) => {
-    return likedSongs.some((s) => (s._id || s) === songId);
+    if (!songId) return false;
+    return likedSongs.some((s) => s && (s._id || s) === songId);
   };
 
   const createPlaylist = async ({ name, description = '', coverFile = null }) => {
@@ -194,6 +306,7 @@ export const AuthProvider = ({ children }) => {
       value={{
         user,
         loading,
+        authError,
         likedSongs,
         playlists,
         login,
@@ -207,6 +320,7 @@ export const AuthProvider = ({ children }) => {
         deleteAccount,
         logout,
         toggleLikeSong,
+        isLikePending,
         isSongLiked,
         createPlaylist,
         updatePlaylist,

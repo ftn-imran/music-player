@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Disc, Mic2 } from 'lucide-react';
-import api from '../services/api';
+import api, { extractClientError } from '../services/api';
 import { usePlayer } from '../context/PlayerContext';
 import MediaCard from '../components/cards/MediaCard';
 import ArtistCircleCard from '../components/cards/ArtistCircleCard';
@@ -11,26 +11,43 @@ import EmptyState from '../components/ui/EmptyState';
 export default function CatalogView({ type = 'albums' }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const { playSong } = usePlayer();
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const fetchCatalog = async () => {
+  const fetchCatalog = useCallback(
+    async (signal) => {
       setLoading(true);
+      setError('');
       try {
         const endpoint = type === 'artists' ? '/albums/artists' : '/albums';
-        const res = await api.get(endpoint);
+        const res = await api.get(endpoint, { signal });
         setItems(res.data.data || []);
-      } catch {
+      } catch (err) {
+        if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
         setItems([]);
+        setError(extractClientError(err, `Failed to load ${type}.`));
       } finally {
-        setLoading(false);
+        if (!signal?.aborted) setLoading(false);
       }
-    };
-    fetchCatalog();
-  }, [type]);
+    },
+    [type]
+  );
 
-  if (loading) return <SkeletonCard count={10} />;
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchCatalog(controller.signal);
+    return () => controller.abort();
+  }, [fetchCatalog]);
+
+  if (loading) {
+    return (
+      <div className="space-y-6 pb-10">
+        <div className="w-48 h-7 rounded-lg bg-[#007577]/55 animate-pulse" />
+        <SkeletonCard count={type === 'artists' ? 12 : 10} type={type === 'artists' ? 'artist' : 'card'} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 pb-10 animate-page-enter">
@@ -45,7 +62,14 @@ export default function CatalogView({ type = 'albums' }) {
         </h1>
       </div>
 
-      {items.length === 0 ? (
+      {error ? (
+        <EmptyState
+          title={`Could not load ${type}`}
+          subtitle={error}
+          actionLabel="Retry"
+          onAction={() => fetchCatalog()}
+        />
+      ) : items.length === 0 ? (
         <EmptyState
           title={`No ${type} available yet`}
           subtitle="Upload new albums and artists via the Admin Panel."

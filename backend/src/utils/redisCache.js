@@ -12,25 +12,54 @@ export const getOrSetCache = async (key, cb, ttl = DEFAULT_EXPIRATION) => {
     if (cachedData) {
       return JSON.parse(cachedData);
     }
-
-    const freshData = await cb();
-    await redisClient.setEx(key, ttl, JSON.stringify(freshData));
-    return freshData;
   } catch (error) {
-    console.warn('Redis getOrSetCache error:', error.message);
-    return await cb();
+    console.warn('Redis get error (falling back to DB):', error.message);
   }
+
+  const freshData = await cb();
+
+  try {
+    if (isRedisConnected && redisClient) {
+      await redisClient.setEx(key, ttl, JSON.stringify(freshData));
+    }
+  } catch (error) {
+    console.warn('Redis setEx error:', error.message);
+  }
+
+  return freshData;
 };
 
 export const invalidateCache = async (pattern = '*') => {
   if (!isRedisConnected || !redisClient) return;
 
   try {
-    const keys = await redisClient.keys(pattern);
-    if (keys.length > 0) {
-      await redisClient.del(keys);
+    const batch = [];
+    for await (const key of redisClient.scanIterator({ MATCH: pattern, COUNT: 100 })) {
+      batch.push(key);
+      if (batch.length >= 100) {
+        await redisClient.del(batch);
+        batch.length = 0;
+      }
+    }
+    if (batch.length > 0) {
+      await redisClient.del(batch);
     }
   } catch (error) {
     console.warn('Redis invalidateCache error:', error.message);
+  }
+};
+
+export const countRedisKeys = async (pattern = '*') => {
+  if (!isRedisConnected || !redisClient) return 0;
+
+  try {
+    let count = 0;
+    for await (const _key of redisClient.scanIterator({ MATCH: pattern, COUNT: 200 })) {
+      count += 1;
+    }
+    return count;
+  } catch (error) {
+    console.warn('Redis countRedisKeys error:', error.message);
+    return 0;
   }
 };

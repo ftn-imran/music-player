@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import ApiError from './ApiError.js';
+import { escapeHtml } from './validators.js';
 
 const createTransporter = () => {
   const { EMAIL_HOST, EMAIL_PORT, EMAIL_USER, EMAIL_PASS } = process.env;
@@ -40,12 +41,13 @@ export const sendOtpEmail = async ({ to, name, otp, purpose = 'verification' }) 
   const heading =
     purpose === 'reset' ? 'Password Reset Request' : 'Verify Your Account';
 
+  const safeName = escapeHtml(name || 'there');
   const html = `
     <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; background: #081b29; color: #ffffff; padding: 32px; border-radius: 20px; border: 1px solid #007577;">
       <h2 style="color: #8bd377; margin-top: 0; letter-spacing: 0.5px;">SonicWave Music</h2>
       <h3 style="color: #ffffff; margin-bottom: 8px;">${heading}</h3>
       <p style="color: #cbd5e1; font-size: 14px; line-height: 1.6;">
-        Hi ${name || 'there'}, use the 6-digit verification code below to complete your ${
+        Hi ${safeName}, use the 6-digit verification code below to complete your ${
           purpose === 'reset' ? 'password reset' : 'account registration'
         }. This code expires in <strong>10 minutes</strong>.
       </p>
@@ -66,10 +68,10 @@ export const sendOtpEmail = async ({ to, name, otp, purpose = 'verification' }) 
       html,
     });
   } catch (smtpError) {
-    console.error('Brevo SMTP Error:', smtpError.message);
+    console.error('SMTP Email Error:', smtpError.message);
     throw new ApiError(
       502,
-      'Unable to deliver verification email right now. Please verify Brevo SMTP credentials in backend/.env.'
+      'Unable to deliver verification email right now. Please verify SMTP credentials in backend/.env.'
     );
   }
 };

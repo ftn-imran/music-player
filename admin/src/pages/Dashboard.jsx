@@ -25,15 +25,36 @@ import { useToast } from '../context/ToastContext';
 import SongsTable from '../components/tables/SongsTable';
 import ConfirmModal from '../components/ui/ConfirmModal';
 
+function SmallUserAvatar({ name, avatarUrl }) {
+  const [broken, setBroken] = useState(false);
+  if (avatarUrl && !broken) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={name}
+        onError={() => setBroken(true)}
+        className="w-9 h-9 rounded-full object-cover ring-1 ring-[#8bd377] flex-shrink-0"
+      />
+    );
+  }
+  return (
+    <div className="w-9 h-9 rounded-full sw-brand-gradient text-[#081b29] font-extrabold text-xs flex items-center justify-center flex-shrink-0">
+      {name?.charAt(0).toUpperCase()}
+    </div>
+  );
+}
+
 export default function Dashboard({ isSuperAdmin }) {
   const { showToast } = useToast();
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [flushConfirmOpen, setFlushConfirmOpen] = useState(false);
   const [flushing, setFlushing] = useState(false);
 
   const fetchDashboardData = async () => {
     setLoading(true);
+    setError('');
     try {
       const browserTz =
         Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
@@ -42,10 +63,9 @@ export default function Dashboard({ isSuperAdmin }) {
       );
       setStats(statsRes.data.data);
     } catch (err) {
-      showToast(
-        extractApiError(err, 'Failed to load dashboard analytics.'),
-        'error'
-      );
+      const msg = extractApiError(err, 'Failed to load dashboard analytics.');
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -70,15 +90,37 @@ export default function Dashboard({ isSuperAdmin }) {
     }
   };
 
-  if (loading || !stats) {
+  if (loading) {
     return (
-      <div className="space-y-6 animate-pulse">
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="space-y-8 pb-10 animate-pulse">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5 sm:gap-4">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-28 rounded-2xl bg-[#004558]/70" />
+            <div key={i} className="h-28 rounded-2xl bg-[#004558]/65 border border-[#007577]/35" />
           ))}
         </div>
-        <div className="h-80 rounded-2xl bg-[#004558]/70" />
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+          <div className="xl:col-span-2 h-96 rounded-2xl bg-[#004558]/60 border border-[#007577]/35" />
+          <div className="xl:col-span-1 h-96 rounded-2xl bg-[#004558]/60 border border-[#007577]/35" />
+        </div>
+        <div className="h-20 rounded-2xl bg-[#004558]/60 border border-[#007577]/35" />
+        <div className="h-64 rounded-2xl bg-[#004558]/55 border border-[#007577]/35" />
+      </div>
+    );
+  }
+
+  if (error || !stats) {
+    return (
+      <div className="p-8 rounded-2xl sw-card text-center space-y-4">
+        <p className="text-sm font-semibold text-[#f9f871]">
+          {error || 'Unable to load dashboard analytics.'}
+        </p>
+        <button
+          onClick={fetchDashboardData}
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl sw-btn-primary text-xs"
+        >
+          <RefreshCw className="w-4 h-4" />
+          <span>Retry</span>
+        </button>
       </div>
     );
   }
@@ -260,17 +302,7 @@ export default function Dashboard({ isSuperAdmin }) {
                     <span className="text-xs font-bold text-[#f9f871] w-5 text-center flex-shrink-0">
                       #{idx + 1}
                     </span>
-                    {u.avatarUrl ? (
-                      <img
-                        src={u.avatarUrl}
-                        alt={u.name}
-                        className="w-9 h-9 rounded-full object-cover ring-1 ring-[#8bd377] flex-shrink-0"
-                      />
-                    ) : (
-                      <div className="w-9 h-9 rounded-full sw-brand-gradient text-[#081b29] font-extrabold text-xs flex items-center justify-center flex-shrink-0">
-                        {u.name?.charAt(0).toUpperCase()}
-                      </div>
-                    )}
+                    <SmallUserAvatar name={u.name} avatarUrl={u.avatarUrl} />
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-white truncate">
                         {u.name}

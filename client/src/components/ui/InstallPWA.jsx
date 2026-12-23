@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, X } from 'lucide-react';
+import useModalLayer, { hasOpenModalLayer } from '../../hooks/useModalLayer';
 
 const InstallPWA = () => {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showPopup, setShowPopup] = useState(false);
+  const dialogRef = useRef(null);
 
   useEffect(() => {
     const isDismissed = localStorage.getItem('pwaPromptDismissed');
@@ -12,10 +14,19 @@ const InstallPWA = () => {
 
     let timerId = null;
 
+    const tryShow = () => {
+      if (hasOpenModalLayer()) {
+        timerId = setTimeout(tryShow, 2000);
+        return;
+      }
+      setShowPopup(true);
+    };
+
     const activatePrompt = (promptEvent) => {
       if (!promptEvent) return;
       setDeferredPrompt(promptEvent);
-      timerId = setTimeout(() => setShowPopup(true), 1500);
+      if (timerId) clearTimeout(timerId);
+      timerId = setTimeout(tryShow, 1500);
     };
 
     if (window.deferredPwaPrompt) activatePrompt(window.deferredPwaPrompt);
@@ -44,13 +55,17 @@ const InstallPWA = () => {
     const promptEvent = deferredPrompt || window.deferredPwaPrompt;
     if (!promptEvent) return;
 
-    promptEvent.prompt();
-    await promptEvent.userChoice;
-
-    localStorage.setItem('pwaPromptDismissed', 'true');
-    window.deferredPwaPrompt = null;
-    setDeferredPrompt(null);
-    setShowPopup(false);
+    try {
+      promptEvent.prompt();
+      await promptEvent.userChoice;
+    } catch {
+      // Browser may block or invalidate a previously consumed install prompt
+    } finally {
+      localStorage.setItem('pwaPromptDismissed', 'true');
+      window.deferredPwaPrompt = null;
+      setDeferredPrompt(null);
+      setShowPopup(false);
+    }
   };
 
   const handleCancel = () => {
@@ -58,16 +73,23 @@ const InstallPWA = () => {
     setShowPopup(false);
   };
 
+  useModalLayer({
+    isOpen: showPopup,
+    onEscape: handleCancel,
+    containerRef: dialogRef,
+  });
+
   if (!showPopup) return null;
 
   return createPortal(
     <div
       onClick={handleCancel}
-      className="fixed inset-0 z-[9995] flex items-end pb-20 md:pb-0 md:items-center justify-center bg-[#081b29]/80 backdrop-blur-md p-4 px-5"
+      className="fixed inset-0 z-[9970] flex items-end pb-20 md:pb-0 md:items-center justify-center bg-[#081b29]/80 backdrop-blur-md p-4 px-5"
       role="dialog"
       aria-modal="true"
     >
       <div
+        ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
         className="relative w-full max-w-[380px] bg-[#004558]/95 border border-[#007577]/65 rounded-2xl p-6 shadow-[0_24px_64px_rgba(8,27,41,0.9)] animate-modal-pop"
       >

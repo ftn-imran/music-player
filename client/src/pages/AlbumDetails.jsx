@@ -1,36 +1,59 @@
 // client/src/pages/AlbumDetails.jsx
-import React, { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import React, { useEffect, useState, useCallback } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import { Play } from 'lucide-react';
-import api, { DEFAULT_COVER } from '../services/api';
+import api, { DEFAULT_COVER, extractClientError } from '../services/api';
 import { usePlayer } from '../context/PlayerContext';
 import SongRow from '../components/cards/SongRow';
 import SkeletonCard from '../components/ui/SkeletonCard';
+import EmptyState from '../components/ui/EmptyState';
 
 export default function AlbumDetails() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [album, setAlbum] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const { playSong } = usePlayer();
 
-  useEffect(() => {
-    const fetchAlbum = async () => {
+  const fetchAlbum = useCallback(
+    async (signal) => {
+      setLoading(true);
+      setError('');
+      setAlbum(null);
       try {
-        const res = await api.get(`/albums/${id}`);
+        const res = await api.get(`/albums/${id}`, { signal });
         setAlbum(res.data.data);
       } catch (err) {
-        console.error(err);
+        if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
+        setError(extractClientError(err, 'Failed to load album.'));
       } finally {
-        setLoading(false);
+        if (!signal?.aborted) setLoading(false);
       }
-    };
-    fetchAlbum();
-  }, [id]);
+    },
+    [id]
+  );
 
-  if (loading) return <SkeletonCard count={6} type="row" />;
-  if (!album) return <p className="text-white/70">Album not found.</p>;
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchAlbum(controller.signal);
+    return () => controller.abort();
+  }, [fetchAlbum]);
 
-  const count = album.songs?.length || 0;
+  if (loading) return <SkeletonCard count={6} type="detail" />;
+  if (error || !album) {
+    return (
+      <EmptyState
+        title="Album unavailable"
+        subtitle={error || 'This album could not be found.'}
+        actionLabel="Browse Albums"
+        onAction={() => navigate('/top-albums')}
+      />
+    );
+  }
+
+  const validSongs = (album.songs || []).filter(Boolean);
+  const count = validSongs.length;
 
   return (
     <div className="space-y-6 sm:space-y-8 pb-10 animate-page-enter">
@@ -38,6 +61,10 @@ export default function AlbumDetails() {
         <img
           src={album.coverUrl || DEFAULT_COVER}
           alt={album.title}
+          onError={(e) => {
+            e.currentTarget.onerror = null;
+            e.currentTarget.src = DEFAULT_COVER;
+          }}
           className="w-36 h-36 sm:w-44 sm:h-44 rounded-2xl object-cover shadow-2xl flex-shrink-0 border border-[#007577]"
         />
         <div className="space-y-2 text-center sm:text-left">
@@ -53,7 +80,7 @@ export default function AlbumDetails() {
           {count > 0 && (
             <div className="pt-2">
               <button
-                onClick={() => playSong(album.songs[0], album.songs)}
+                onClick={() => playSong(validSongs[0], validSongs)}
                 className="inline-flex items-center gap-2 px-6 py-2.5 sm:py-3 rounded-full sw-btn-primary text-xs sm:text-sm"
               >
                 <Play className="w-4 h-4 fill-current" /> Play Album
@@ -64,12 +91,12 @@ export default function AlbumDetails() {
       </div>
 
       <div className="space-y-1">
-        {(album.songs || []).map((song, idx) => (
+        {validSongs.map((song, idx) => (
           <SongRow
             key={song._id}
             song={song}
             index={idx}
-            songList={album.songs}
+            songList={validSongs}
           />
         ))}
       </div>

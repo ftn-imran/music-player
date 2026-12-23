@@ -27,6 +27,102 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+const AUTH_SKIP_REFRESH_PATHS = [
+  '/auth/login',
+  '/auth/register',
+  '/auth/verify-otp',
+  '/auth/resend-otp',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/refresh-token',
+  '/auth/logout',
+];
+
+let refreshPromise = null;
+let authEpoch = 0;
+
+export const bumpClientAuthEpoch = () => {
+  authEpoch += 1;
+};
+
+const clearClientTokens = () => {
+  bumpClientAuthEpoch();
+  localStorage.removeItem('accessToken');
+  localStorage.removeItem('refreshToken');
+  window.dispatchEvent(new Event('sonicwave-auth-expired'));
+};
+
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const originalRequest = error?.config;
+    const status = error?.response?.status;
+    const url = originalRequest?.url || '';
+
+    const shouldSkip =
+      !originalRequest ||
+      status !== 401 ||
+      originalRequest._retry ||
+      AUTH_SKIP_REFRESH_PATHS.some((path) => url.includes(path));
+
+    if (shouldSkip) {
+      return Promise.reject(error);
+    }
+
+    const storedRefreshToken = localStorage.getItem('refreshToken');
+    if (!storedRefreshToken) {
+      return Promise.reject(error);
+    }
+
+    originalRequest._retry = true;
+    const requestEpoch = authEpoch;
+
+    try {
+      if (!refreshPromise) {
+        refreshPromise = axios
+          .post(
+            `${API_BASE_URL}/auth/refresh-token`,
+            { refreshToken: storedRefreshToken },
+            { withCredentials: true }
+          )
+          .then((res) => {
+            if (requestEpoch !== authEpoch) {
+              const cancelled = new Error('Auth session changed during refresh');
+              cancelled.code = 'ERR_AUTH_STALE';
+              throw cancelled;
+            }
+            const { accessToken, refreshToken } = res.data?.data || {};
+            if (!accessToken || !refreshToken) {
+              throw new Error('Invalid refresh response');
+            }
+            localStorage.setItem('accessToken', accessToken);
+            localStorage.setItem('refreshToken', refreshToken);
+            return accessToken;
+          })
+          .finally(() => {
+            refreshPromise = null;
+          });
+      }
+
+      const newAccessToken = await refreshPromise;
+      if (requestEpoch !== authEpoch) {
+        return Promise.reject(error);
+      }
+      originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+      return api(originalRequest);
+    } catch (refreshError) {
+      const refreshStatus = refreshError?.response?.status;
+      if (
+        requestEpoch === authEpoch &&
+        (refreshStatus === 401 || refreshStatus === 403)
+      ) {
+        clearClientTokens();
+      }
+      return Promise.reject(refreshError);
+    }
+  }
+);
+
 export const extractClientError = (err, fallback = 'Something went wrong.') => {
   if (!err?.response) {
     return 'Cannot connect to the SonicWave server. Please make sure the backend is running.';

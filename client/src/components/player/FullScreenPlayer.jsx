@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Minimize2, Heart, Mic2, Disc, ListMusic } from 'lucide-react';
+import { Minimize2, Heart, Mic2, Disc, ListMusic, Loader2 } from 'lucide-react';
 import { usePlayer } from '../../context/PlayerContext';
 import { useAuth } from '../../context/AuthContext';
 import { DEFAULT_COVER } from '../../services/api';
+import useModalLayer from '../../hooks/useModalLayer';
 import SeekBar from './SeekBar';
 import PlayerControls from './PlayerControls';
 import VolumeControl from './VolumeControl';
@@ -11,29 +12,34 @@ import VolumeControl from './VolumeControl';
 export default function FullScreenPlayer() {
   const { currentSong, queue, playSong, isFullScreen, setIsFullScreen } =
     usePlayer();
-  const { user, isSongLiked, toggleLikeSong } = useAuth();
+  const { user, isSongLiked, isLikePending, toggleLikeSong } = useAuth();
   const [mobileView, setMobileView] = useState('art');
+  const overlayRef = useRef(null);
 
-  useEffect(() => {
-    if (!isFullScreen) return;
-    const onEsc = (e) => {
-      if (e.key === 'Escape') setIsFullScreen(false);
-    };
-    window.addEventListener('keydown', onEsc);
-    return () => window.removeEventListener('keydown', onEsc);
-  }, [isFullScreen, setIsFullScreen]);
+  useModalLayer({
+    isOpen: Boolean(isFullScreen && currentSong),
+    onEscape: () => setIsFullScreen(false),
+    containerRef: overlayRef,
+  });
 
   if (!isFullScreen || !currentSong) return null;
 
   const cover =
     currentSong.coverUrl || currentSong.album?.coverUrl || DEFAULT_COVER;
   const liked = isSongLiked(currentSong._id);
+  const likeBusy = isLikePending(currentSong._id);
 
   return createPortal(
-    <div className="fixed inset-0 z-[9980] bg-[#081b29] flex flex-col justify-between px-5 py-5 sm:p-8 md:p-12 overflow-hidden h-[100dvh]">
+    <div
+      ref={overlayRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Full screen player"
+      className="fixed inset-0 z-[9980] bg-[#081b29] flex flex-col justify-between px-5 py-5 sm:p-8 md:p-12 overflow-hidden h-[100dvh]"
+    >
       <div
-        style={{ backgroundImage: `url(${cover})` }}
-        className="fixed inset-0 bg-cover bg-center blur-3xl opacity-30 scale-125 pointer-events-none"
+        style={{ backgroundImage: `url("${cover.replace(/"/g, '%22')}")` }}
+        className="fixed inset-0 bg-cover bg-center blur-2xl sm:blur-3xl opacity-30 scale-125 pointer-events-none"
       />
       <div className="fixed inset-0 bg-gradient-to-t from-[#081b29] via-[#081b29]/80 to-[#004558]/50 pointer-events-none" />
 
@@ -108,6 +114,10 @@ export default function FullScreenPlayer() {
             <img
               src={cover}
               alt={currentSong.title}
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = DEFAULT_COVER;
+              }}
               className="w-64 h-64 sm:w-80 sm:h-80 rounded-3xl object-cover shadow-2xl border border-[#007577]/70"
             />
           </div>
@@ -141,8 +151,12 @@ export default function FullScreenPlayer() {
                   }`}
                 >
                   <img
-                    src={song.coverUrl || DEFAULT_COVER}
+                    src={song.coverUrl || song.album?.coverUrl || DEFAULT_COVER}
                     alt={song.title}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = DEFAULT_COVER;
+                    }}
                     className="w-10 h-10 rounded-lg object-cover flex-shrink-0"
                   />
                   <div className="min-w-0 flex-1">
@@ -173,12 +187,18 @@ export default function FullScreenPlayer() {
           </div>
           {user && (
             <button
+              disabled={likeBusy}
               onClick={() => toggleLikeSong(currentSong)}
-              className={`p-2 rounded-full flex-shrink-0 transition ${
+              aria-label={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+              className={`p-2 rounded-full flex-shrink-0 transition disabled:opacity-50 ${
                 liked ? 'text-[#f9f871]' : 'text-white/70 hover:text-[#f9f871]'
               }`}
             >
-              <Heart className={`w-6 h-6 ${liked ? 'fill-[#f9f871]' : ''}`} />
+              {likeBusy ? (
+                <Loader2 className="w-6 h-6 animate-spin" />
+              ) : (
+                <Heart className={`w-6 h-6 ${liked ? 'fill-[#f9f871]' : ''}`} />
+              )}
             </button>
           )}
         </div>

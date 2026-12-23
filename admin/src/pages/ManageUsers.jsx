@@ -5,6 +5,25 @@ import { useToast } from '../context/ToastContext';
 import UsersTable from '../components/tables/UsersTable';
 import ConfirmModal from '../components/ui/ConfirmModal';
 
+function NewUserAvatar({ name, avatarUrl }) {
+  const [broken, setBroken] = useState(false);
+  if (avatarUrl && !broken) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={name}
+        onError={() => setBroken(true)}
+        className="w-11 h-11 rounded-full object-cover ring-2 ring-[#8bd377]/60 flex-shrink-0"
+      />
+    );
+  }
+  return (
+    <div className="w-11 h-11 rounded-full sw-avatar-gradient text-[#081b29] font-extrabold text-sm flex items-center justify-center flex-shrink-0">
+      {name?.charAt(0).toUpperCase()}
+    </div>
+  );
+}
+
 export default function ManageUsers({ isSuperAdmin }) {
   const { showToast } = useToast();
   const [users, setUsers] = useState([]);
@@ -19,26 +38,32 @@ export default function ManageUsers({ isSuperAdmin }) {
   });
   const [actionLoading, setActionLoading] = useState(false);
 
-  const fetchUsers = async (query = '') => {
+  const fetchUsers = async (query = '', signal) => {
     try {
       const res = await adminApi.get(
-        `/admin/users${query ? `?search=${encodeURIComponent(query)}` : ''}`
+        `/admin/users${query ? `?search=${encodeURIComponent(query)}` : ''}`,
+        { signal }
       );
       const data = res.data.data || {};
       setUsers(data.users || []);
       setTopNewUsers(data.topNewUsers || []);
     } catch (err) {
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
       showToast(extractApiError(err, 'Failed to load users.'), 'error');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetchUsers(search.trim());
+      fetchUsers(search.trim(), controller.signal);
     }, 250);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [search]);
 
   const closeConfirm = () => {
@@ -172,17 +197,7 @@ export default function ManageUsers({ isSuperAdmin }) {
                 key={u._id}
                 className="p-3.5 rounded-2xl bg-[#004558]/65 border border-[#007577]/45 hover:border-[#8bd377]/60 hover:shadow-[0_10px_28px_rgba(36,166,127,0.16)] transition flex items-center gap-3"
               >
-                {u.avatarUrl ? (
-                  <img
-                    src={u.avatarUrl}
-                    alt={u.name}
-                    className="w-11 h-11 rounded-full object-cover ring-2 ring-[#8bd377]/60 flex-shrink-0"
-                  />
-                ) : (
-                  <div className="w-11 h-11 rounded-full sw-avatar-gradient text-[#081b29] font-extrabold text-sm flex items-center justify-center flex-shrink-0">
-                    {u.name?.charAt(0).toUpperCase()}
-                  </div>
-                )}
+                <NewUserAvatar name={u.name} avatarUrl={u.avatarUrl} />
 
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-bold text-white truncate">
@@ -225,19 +240,37 @@ export default function ManageUsers({ isSuperAdmin }) {
           </div>
         </div>
 
-        <UsersTable
-          users={users}
-          isSuperAdmin={isSuperAdmin}
-          onRequestRoleChange={(user) =>
-            setConfirmState({ open: true, type: 'role', user })
-          }
-          onRequestStatusToggle={(user) =>
-            setConfirmState({ open: true, type: 'status', user })
-          }
-          onRequestDeleteUser={(user) =>
-            setConfirmState({ open: true, type: 'delete', user })
-          }
-        />
+        {loading ? (
+          <div className="rounded-2xl bg-[#004558]/45 border border-[#007577]/45 p-4 space-y-3 animate-pulse">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3 flex-1">
+                  <div className="w-10 h-10 rounded-full bg-[#007577]/55" />
+                  <div className="space-y-2 flex-1 max-w-xs">
+                    <div className="h-3.5 w-2/3 rounded bg-[#007577]/65" />
+                    <div className="h-3 w-1/2 rounded bg-[#007577]/45" />
+                  </div>
+                </div>
+                <div className="h-6 w-20 rounded-full bg-[#007577]/45" />
+                <div className="h-6 w-16 rounded-full bg-[#007577]/45 hidden sm:block" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <UsersTable
+            users={users}
+            isSuperAdmin={isSuperAdmin}
+            onRequestRoleChange={(user) =>
+              setConfirmState({ open: true, type: 'role', user })
+            }
+            onRequestStatusToggle={(user) =>
+              setConfirmState({ open: true, type: 'status', user })
+            }
+            onRequestDeleteUser={(user) =>
+              setConfirmState({ open: true, type: 'delete', user })
+            }
+          />
+        )}
       </section>
 
       <ConfirmModal

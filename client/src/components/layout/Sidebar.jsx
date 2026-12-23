@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   Home,
@@ -16,10 +16,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { extractClientError } from '../../services/api';
+import { extractClientError, DEFAULT_COVER } from '../../services/api';
+import useModalLayer from '../../hooks/useModalLayer';
 import Modal from '../ui/Modal';
 import ImageCropperModal, {
-  MAX_IMAGE_SIZE_BYTES,
+  ALLOWED_IMAGE_TYPES,
+  MAX_RAW_IMAGE_SIZE_BYTES,
 } from '../ui/ImageCropperModal';
 
 const PRIMARY_LINKS = [
@@ -45,18 +47,48 @@ export default function Sidebar({ isOpen, onClose }) {
   const [coverPreview, setCoverPreview] = useState('');
   const [creating, setCreating] = useState(false);
   const coverInputRef = useRef(null);
+  const coverPreviewRef = useRef('');
+  const mobileDrawerRef = useRef(null);
+
+  useModalLayer({
+    isOpen: Boolean(isOpen),
+    onEscape: onClose,
+    containerRef: mobileDrawerRef,
+  });
+
+  useEffect(() => {
+    coverPreviewRef.current = coverPreview;
+  }, [coverPreview]);
+
+  useEffect(() => {
+    return () => {
+      if (coverPreviewRef.current?.startsWith('blob:')) {
+        URL.revokeObjectURL(coverPreviewRef.current);
+      }
+    };
+  }, []);
+
+  const updateCoverPreview = (nextUrl) => {
+    setCoverPreview((prev) => {
+      if (prev && prev !== nextUrl && prev.startsWith('blob:')) {
+        URL.revokeObjectURL(prev);
+      }
+      return nextUrl;
+    });
+  };
 
   const handleCoverSelect = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
       showToast('Please select a valid image file (JPG, PNG, WEBP).', 'error');
+      e.target.value = '';
       return;
     }
 
-    if (file.size > MAX_IMAGE_SIZE_BYTES) {
-      showToast('Cover photo must be less than 2MB.', 'error');
+    if (file.size > MAX_RAW_IMAGE_SIZE_BYTES) {
+      showToast('Source image must be less than 10MB.', 'error');
       e.target.value = '';
       return;
     }
@@ -70,7 +102,7 @@ export default function Sidebar({ isOpen, onClose }) {
     setName('');
     setDescription('');
     setCoverFile(null);
-    setCoverPreview('');
+    updateCoverPreview('');
     setPendingRawFile(null);
     setCropperOpen(false);
     setIsModalOpen(false);
@@ -137,7 +169,7 @@ export default function Sidebar({ isOpen, onClose }) {
               end={end}
               onClick={onClose}
               className={({ isActive }) =>
-                `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 border-l-[3px] ${
+                `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-[color,background-color,border-color,box-shadow] duration-200 border-l-[3px] ${
                   isActive
                     ? 'bg-[#007577]/55 text-white font-semibold border-[#8bd377] shadow-md'
                     : 'text-white/70 border-transparent hover:text-[#8bd377] hover:bg-[#004558]/65'
@@ -201,6 +233,10 @@ export default function Sidebar({ isOpen, onClose }) {
                     <img
                       src={pl.coverUrl}
                       alt={pl.name}
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = DEFAULT_COVER;
+                      }}
                       className="w-6 h-6 rounded-md object-cover flex-shrink-0"
                     />
                   ) : (
@@ -247,7 +283,7 @@ export default function Sidebar({ isOpen, onClose }) {
             <input
               ref={coverInputRef}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               onChange={handleCoverSelect}
               className="hidden"
             />
@@ -302,7 +338,7 @@ export default function Sidebar({ isOpen, onClose }) {
         }}
         onCropComplete={(file, preview) => {
           setCoverFile(file);
-          setCoverPreview(preview);
+          updateCoverPreview(preview);
           setCropperOpen(false);
           setPendingRawFile(null);
         }}
@@ -317,12 +353,20 @@ export default function Sidebar({ isOpen, onClose }) {
       </aside>
 
       {isOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
           <div
             onClick={onClose}
             className="fixed inset-0 bg-[#081b29]/80 backdrop-blur-sm"
           />
-          <aside className="relative w-64 max-w-[82vw] border-r border-[#007577]/60 h-full z-10 shadow-2xl">
+          <aside
+            ref={mobileDrawerRef}
+            className="relative w-64 max-w-[82vw] border-r border-[#007577]/60 h-full z-10 shadow-2xl"
+          >
             {sidebarContent}
           </aside>
         </div>

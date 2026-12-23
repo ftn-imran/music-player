@@ -22,6 +22,8 @@ export default function LikedSongs() {
     );
   }
 
+  const validLikedSongs = (likedSongs || []).filter(Boolean);
+
   return (
     <div className="space-y-6 sm:space-y-8 pb-10 animate-page-enter">
       <div className="p-5 sm:p-8 rounded-3xl bg-gradient-to-r from-[#004558]/90 via-[#007577]/50 to-[#081b29] border border-[#007577]/65 flex flex-col sm:flex-row items-center gap-5 sm:gap-6 shadow-xl">
@@ -36,12 +38,12 @@ export default function LikedSongs() {
             Liked Songs
           </h1>
           <p className="text-xs sm:text-sm text-white/80">
-            {likedSongs.length} favorite{' '}
-            {likedSongs.length === 1 ? 'track' : 'tracks'}
+            {validLikedSongs.length} favorite{' '}
+            {validLikedSongs.length === 1 ? 'track' : 'tracks'}
           </p>
-          {likedSongs.length > 0 && (
+          {validLikedSongs.length > 0 && (
             <button
-              onClick={() => playSong(likedSongs[0], likedSongs)}
+              onClick={() => playSong(validLikedSongs[0], validLikedSongs)}
               className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full sw-btn-primary text-xs sm:text-sm"
             >
               <Play className="w-4 h-4 fill-current" /> Play Liked Songs
@@ -50,7 +52,7 @@ export default function LikedSongs() {
         </div>
       </div>
 
-      {likedSongs.length === 0 ? (
+      {validLikedSongs.length === 0 ? (
         <EmptyState
           title="No liked songs yet"
           subtitle="Tap the heart icon next to any track and it will appear right here."
@@ -59,12 +61,12 @@ export default function LikedSongs() {
         />
       ) : (
         <div className="space-y-1">
-          {likedSongs.map((song, idx) => (
+          {validLikedSongs.map((song, idx) => (
             <SongRow
               key={song._id}
               song={song}
               index={idx}
-              songList={likedSongs}
+              songList={validLikedSongs}
             />
           ))}
         </div>

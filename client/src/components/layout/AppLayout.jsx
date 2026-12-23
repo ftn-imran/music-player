@@ -31,7 +31,7 @@ export default function AppLayout() {
 
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           <TopNavbar onOpenSidebar={() => setMobileSidebarOpen(true)} />
-          <main className="flex-1 overflow-y-auto overflow-x-hidden px-3.5 pt-4 pb-20 sm:p-6">
+          <main className="flex-1 overflow-y-auto overflow-x-hidden px-3.5 pt-4 pb-20 sm:px-6 sm:pt-6 lg:pb-6">
             <Outlet />
           </main>
         </div>
@@ -43,7 +43,7 @@ export default function AppLayout() {
         <BottomPlayer />
       </div>
 
-      <nav className="relative z-30 lg:hidden grid grid-cols-5 bg-[#081b29] border-t border-[#007577]/50 px-1 py-1 flex-shrink-0">
+      <nav className="relative z-30 lg:hidden grid grid-cols-5 bg-[#081b29] border-t border-[#007577]/50 px-1 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] flex-shrink-0">
         <NavLink to="/" end className={mobileTabClass}>
           <Home className="w-4 h-4" />
           <span>Home</span>

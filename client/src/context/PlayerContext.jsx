@@ -44,30 +44,37 @@ export const PlayerProvider = ({ children }) => {
 
   const playSong = useCallback(
     (song, songQueue = null) => {
-      if (!song) return;
+      if (!song?._id) return;
+
+      const isSameSong = currentSong?._id === song._id;
 
       if (songQueue && Array.isArray(songQueue) && songQueue.length > 0) {
-        setQueue(songQueue);
-        const idx = songQueue.findIndex((s) => s._id === song._id);
-        setCurrentIndex(idx !== -1 ? idx : 0);
+        const cleanQueue = songQueue.filter(Boolean);
+        if (cleanQueue.length > 0) {
+          setQueue(cleanQueue);
+          const idx = cleanQueue.findIndex((s) => s._id === song._id);
+          setCurrentIndex(idx !== -1 ? idx : 0);
+        }
       } else {
-        setQueue((prev) => {
-          const idx = prev.findIndex((s) => s._id === song._id);
-          if (idx !== -1) {
-            setCurrentIndex(idx);
-            return prev;
-          }
-          const updated = [song, ...prev];
+        const existingIdx = queue.findIndex((s) => s?._id === song._id);
+        if (existingIdx !== -1) {
+          setCurrentIndex(existingIdx);
+        } else {
+          setQueue([song, ...queue]);
           setCurrentIndex(0);
-          return updated;
-        });
+        }
+      }
+
+      if (!isSameSong) {
+        setCurrentTime(0);
+        setDuration(song.duration || 0);
       }
 
       setCurrentSong(song);
       setIsPlaying(true);
       logTrackStream(song._id);
     },
-    [logTrackStream]
+    [currentSong?._id, queue, logTrackStream]
   );
 
   const togglePlay = useCallback(() => {
@@ -79,9 +86,14 @@ export const PlayerProvider = ({ children }) => {
     if (queue.length === 0) return;
 
     if (isShuffle && queue.length > 1) {
-      const randomIdx = Math.floor(Math.random() * queue.length);
+      let randomIdx = Math.floor(Math.random() * queue.length);
+      if (randomIdx === currentIndex) {
+        randomIdx = (randomIdx + 1) % queue.length;
+      }
       setCurrentIndex(randomIdx);
       setCurrentSong(queue[randomIdx]);
+      setCurrentTime(0);
+      setDuration(queue[randomIdx]?.duration || 0);
       setIsPlaying(true);
       logTrackStream(queue[randomIdx]._id);
       return;
@@ -91,11 +103,15 @@ export const PlayerProvider = ({ children }) => {
     if (nextIndex < queue.length) {
       setCurrentIndex(nextIndex);
       setCurrentSong(queue[nextIndex]);
+      setCurrentTime(0);
+      setDuration(queue[nextIndex]?.duration || 0);
       setIsPlaying(true);
       logTrackStream(queue[nextIndex]._id);
     } else if (repeatMode === 'all') {
       setCurrentIndex(0);
       setCurrentSong(queue[0]);
+      setCurrentTime(0);
+      setDuration(queue[0]?.duration || 0);
       setIsPlaying(true);
       logTrackStream(queue[0]._id);
     } else {
@@ -107,13 +123,24 @@ export const PlayerProvider = ({ children }) => {
     if (!audioRef.current) return;
     if (audioRef.current.currentTime > 3) {
       audioRef.current.currentTime = 0;
+      setCurrentTime(0);
       return;
     }
 
     if (queue.length === 0) return;
+    if (queue.length === 1) {
+      audioRef.current.currentTime = 0;
+      setCurrentTime(0);
+      setIsPlaying(true);
+      audioRef.current.play().catch(() => {});
+      return;
+    }
+
     const prevIndex = currentIndex > 0 ? currentIndex - 1 : queue.length - 1;
     setCurrentIndex(prevIndex);
     setCurrentSong(queue[prevIndex]);
+    setCurrentTime(0);
+    setDuration(queue[prevIndex]?.duration || 0);
     setIsPlaying(true);
     logTrackStream(queue[prevIndex]._id);
   }, [queue, currentIndex, logTrackStream]);
@@ -121,11 +148,12 @@ export const PlayerProvider = ({ children }) => {
   const seekTo = useCallback(
     (timeInSeconds) => {
       if (!audioRef.current) return;
-      const clamped = Math.max(0, Math.min(timeInSeconds, duration || 0));
+      const maxDuration = duration || currentSong?.duration || 0;
+      const clamped = Math.max(0, Math.min(timeInSeconds, maxDuration));
       audioRef.current.currentTime = clamped;
       setCurrentTime(clamped);
     },
-    [duration]
+    [duration, currentSong?.duration]
   );
 
   const changeVolume = useCallback((newVol) => {
@@ -156,16 +184,40 @@ export const PlayerProvider = ({ children }) => {
     });
   }, []);
 
-  const addToQueue = useCallback((song) => {
-    setQueue((prev) => {
-      if (prev.some((s) => s._id === song._id)) return prev;
-      return [...prev, song];
-    });
-  }, []);
+  const addToQueue = useCallback(
+    (song) => {
+      if (!song?._id) return false;
+      if (queue.some((s) => s?._id === song._id)) return false;
+      setQueue((prev) =>
+        prev.some((s) => s?._id === song._id) ? prev : [...prev, song]
+      );
+      return true;
+    },
+    [queue]
+  );
 
-  const removeFromQueue = useCallback((songId) => {
-    setQueue((prev) => prev.filter((s) => s._id !== songId));
-  }, []);
+  const removeFromQueue = useCallback(
+    (songId) => {
+      const removeIdx = queue.findIndex((s) => s?._id === songId);
+      if (removeIdx === -1) return;
+
+      const updated = queue.filter((s) => s?._id !== songId);
+      setQueue(updated);
+
+      if (updated.length === 0) {
+        setCurrentIndex(-1);
+        return;
+      }
+
+      if (removeIdx < currentIndex) {
+        setCurrentIndex(currentIndex - 1);
+      } else if (removeIdx === currentIndex) {
+        // Removed the currently playing track; clamp index within remaining queue
+        setCurrentIndex(Math.min(currentIndex, updated.length - 1));
+      }
+    },
+    [queue, currentIndex]
+  );
 
   return (
     <PlayerContext.Provider

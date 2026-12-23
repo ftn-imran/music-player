@@ -23,9 +23,58 @@ export const initLocalStorage = () => {
 // Build public URL for locally stored files
 export const getLocalFileUrl = (req, folder, filename) => {
   if (!filename) return '';
-  const baseUrl = process.env.BASE_URL || `${req.protocol}://${req.get('host')}`;
+  const rawBaseUrl = process.env.BASE_URL || `${req.protocol}://${req.get('host')}`;
+  const baseUrl = String(rawBaseUrl).replace(/\/+$/, '');
   return `${baseUrl}/uploads/${folder}/${filename}`;
 };
+
+const getConfiguredBaseUrl = () => {
+  const raw = String(process.env.BASE_URL || '').trim();
+  return raw ? raw.replace(/\/+$/, '') : '';
+};
+
+// Dynamically rewrite local /uploads/(audio|covers|avatars)/... URLs onto process.env.BASE_URL
+// so media stored while running on localhost stays portable on Oracle Cloud or behind Nginx/Cloudflare.
+export const normalizeMediaUrl = (value) => {
+  if (!value || typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+
+  const baseUrl = getConfiguredBaseUrl();
+  if (trimmed.startsWith('/uploads/')) {
+    return baseUrl ? `${baseUrl}${trimmed}` : trimmed;
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (/^\/uploads\/(?:audio|covers|avatars)\//i.test(parsed.pathname)) {
+        return baseUrl
+          ? `${baseUrl}${parsed.pathname}${parsed.search}${parsed.hash}`
+          : trimmed;
+      }
+    } catch {
+      return trimmed;
+    }
+  }
+
+  return trimmed;
+};
+
+const isPathInsideRoot = (candidatePath, rootDir) => {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedCandidate = path.resolve(candidatePath);
+  const rootPrefix = resolvedRoot.endsWith(path.sep)
+    ? resolvedRoot
+    : `${resolvedRoot}${path.sep}`;
+
+  if (process.platform === 'win32') {
+    return resolvedCandidate.toLowerCase().startsWith(rootPrefix.toLowerCase());
+  }
+  return resolvedCandidate.startsWith(rootPrefix);
+};
+
+export const isPathWithinDir = isPathInsideRoot;
 
 /**
  * Safely deletes a locally stored file from disk when an entity is updated or deleted.
@@ -47,10 +96,19 @@ export const deleteLocalFile = (fileUrlOrPath) => {
       return;
     }
 
-    const resolvedPath = path.resolve(UPLOAD_ROOT, relativePath);
+    // Strip query string / hash fragment before decoding & resolving
+    const cleanRelative = relativePath.split(/[?#]/)[0];
+    let decodedRelative = cleanRelative;
+    try {
+      decodedRelative = decodeURIComponent(cleanRelative);
+    } catch {
+      return;
+    }
 
-    // Prevent directory traversal outside UPLOAD_ROOT
-    if (!resolvedPath.startsWith(path.resolve(UPLOAD_ROOT))) {
+    const resolvedPath = path.resolve(UPLOAD_ROOT, decodedRelative);
+
+    // Prevent directory traversal outside UPLOAD_ROOT (including prefix siblings like uploads-evil)
+    if (!isPathInsideRoot(resolvedPath, UPLOAD_ROOT)) {
       return;
     }
 
@@ -65,4 +123,17 @@ export const deleteLocalFile = (fileUrlOrPath) => {
 // Convenience helper to delete multiple files in one call
 export const deleteLocalFiles = (urls = []) => {
   urls.filter(Boolean).forEach((url) => deleteLocalFile(url));
+};
+
+// Safe helper to delete a Multer-uploaded file directly by its absolute disk path
+export const deleteUploadedFile = (file) => {
+  try {
+    if (!file?.path) return;
+    if (!isPathInsideRoot(file.path, UPLOAD_ROOT)) return;
+    if (fs.existsSync(file.path) && fs.statSync(file.path).isFile()) {
+      fs.unlinkSync(file.path);
+    }
+  } catch (error) {
+    console.error('Failed to delete uploaded temp file:', error.message);
+  }
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Play, Trash2, Edit3, ImagePlus, Loader2 } from 'lucide-react';
 import api, { DEFAULT_COVER, extractClientError } from '../services/api';
@@ -6,11 +6,13 @@ import { usePlayer } from '../context/PlayerContext';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import SongRow from '../components/cards/SongRow';
+import SkeletonCard from '../components/ui/SkeletonCard';
 import EmptyState from '../components/ui/EmptyState';
 import Modal from '../components/ui/Modal';
 import ConfirmModal from '../components/ui/ConfirmModal';
 import ImageCropperModal, {
-  MAX_IMAGE_SIZE_BYTES,
+  ALLOWED_IMAGE_TYPES,
+  MAX_RAW_IMAGE_SIZE_BYTES,
 } from '../components/ui/ImageCropperModal';
 
 export default function PlaylistDetails() {
@@ -22,6 +24,8 @@ export default function PlaylistDetails() {
   const { showToast } = useToast();
 
   const [playlist, setPlaylist] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
@@ -32,23 +36,71 @@ export default function PlaylistDetails() {
   const [editCoverPreview, setEditCoverPreview] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const fileInputRef = useRef(null);
+  const previewUrlRef = useRef('');
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [removingSongId, setRemovingSongId] = useState(null);
 
   useEffect(() => {
-    const fetchPlaylist = async () => {
-      try {
-        const res = await api.get(`/playlists/${id}`);
-        setPlaylist(res.data.data);
-      } catch (err) {
-        showToast(extractClientError(err, 'Could not load playlist.'), 'error');
+    previewUrlRef.current = editCoverPreview;
+  }, [editCoverPreview]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current?.startsWith('blob:')) {
+        URL.revokeObjectURL(previewUrlRef.current);
       }
     };
-    fetchPlaylist();
-  }, [id]);
+  }, []);
 
-  if (!playlist) return null;
+  const updateEditCoverPreview = (nextUrl) => {
+    setEditCoverPreview((prev) => {
+      if (prev && prev !== nextUrl && prev.startsWith('blob:')) {
+        URL.revokeObjectURL(prev);
+      }
+      return nextUrl;
+    });
+  };
+
+  const fetchPlaylist = useCallback(
+    async (signal) => {
+      setLoading(true);
+      setError('');
+      setPlaylist(null);
+      try {
+        const res = await api.get(`/playlists/${id}`, { signal });
+        setPlaylist(res.data.data);
+      } catch (err) {
+        if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
+        const msg = extractClientError(err, 'Could not load playlist.');
+        setError(msg);
+        showToast(msg, 'error');
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [id, showToast]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchPlaylist(controller.signal);
+    return () => controller.abort();
+  }, [fetchPlaylist]);
+
+  if (loading) return <SkeletonCard count={6} type="detail" />;
+
+  if (error || !playlist) {
+    return (
+      <EmptyState
+        title="Playlist unavailable"
+        subtitle={error || 'This playlist could not be found or is private.'}
+        actionLabel="Go Home"
+        onAction={() => navigate('/')}
+      />
+    );
+  }
 
   const isOwner =
     user && (playlist.owner?._id === user._id || playlist.owner === user._id);
@@ -57,7 +109,7 @@ export default function PlaylistDetails() {
     setEditName(playlist.name || '');
     setEditDesc(playlist.description || '');
     setEditCoverFile(null);
-    setEditCoverPreview(playlist.coverUrl || '');
+    updateEditCoverPreview(playlist.coverUrl || '');
     setEditOpen(true);
   };
 
@@ -65,13 +117,14 @@ export default function PlaylistDetails() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
       showToast('Please select a valid image file (JPG, PNG, WEBP).', 'error');
+      e.target.value = '';
       return;
     }
 
-    if (file.size > MAX_IMAGE_SIZE_BYTES) {
-      showToast('Cover photo must be less than 2MB.', 'error');
+    if (file.size > MAX_RAW_IMAGE_SIZE_BYTES) {
+      showToast('Source image must be less than 10MB.', 'error');
       e.target.value = '';
       return;
     }
@@ -106,9 +159,20 @@ export default function PlaylistDetails() {
   };
 
   const handleRemoveSong = async (songId) => {
-    const updated = await removeSongFromPlaylist(playlist._id, songId);
-    setPlaylist(updated);
-    showToast('Track removed from playlist.', 'info');
+    if (removingSongId) return;
+    setRemovingSongId(songId);
+    try {
+      const updated = await removeSongFromPlaylist(playlist._id, songId);
+      setPlaylist(updated);
+      showToast('Track removed from playlist.', 'info');
+    } catch (err) {
+      showToast(
+        extractClientError(err, 'Failed to remove track from playlist.'),
+        'error'
+      );
+    } finally {
+      setRemovingSongId(null);
+    }
   };
 
   const handleConfirmDelete = async () => {
@@ -125,9 +189,10 @@ export default function PlaylistDetails() {
     }
   };
 
+  const validSongs = (playlist.songs || []).filter(Boolean);
   const playlistCover =
-    playlist.coverUrl || playlist.songs?.[0]?.coverUrl || DEFAULT_COVER;
-  const trackCount = playlist.songs?.length || 0;
+    playlist.coverUrl || validSongs[0]?.coverUrl || DEFAULT_COVER;
+  const trackCount = validSongs.length;
 
   return (
     <div className="space-y-6 sm:space-y-8 pb-10 animate-page-enter">
@@ -136,6 +201,10 @@ export default function PlaylistDetails() {
           <img
             src={playlistCover}
             alt={playlist.name}
+            onError={(e) => {
+              e.currentTarget.onerror = null;
+              e.currentTarget.src = DEFAULT_COVER;
+            }}
             className="w-36 h-36 sm:w-44 sm:h-44 rounded-2xl object-cover shadow-2xl flex-shrink-0 border border-[#007577]"
           />
           <div className="space-y-2 min-w-0 flex-1">
@@ -156,7 +225,7 @@ export default function PlaylistDetails() {
             {trackCount > 0 && (
               <div className="pt-1">
                 <button
-                  onClick={() => playSong(playlist.songs[0], playlist.songs)}
+                  onClick={() => playSong(validSongs[0], validSongs)}
                   className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full sw-btn-primary text-xs sm:text-sm"
                 >
                   <Play className="w-4 h-4 fill-current" /> Play All
@@ -193,13 +262,14 @@ export default function PlaylistDetails() {
         />
       ) : (
         <div className="space-y-1">
-          {playlist.songs.map((song, idx) => (
+          {validSongs.map((song, idx) => (
             <SongRow
               key={song._id}
               song={song}
               index={idx}
-              songList={playlist.songs}
+              songList={validSongs}
               onRemoveFromPlaylist={isOwner ? handleRemoveSong : undefined}
+              removing={removingSongId === song._id}
             />
           ))}
         </div>
@@ -221,6 +291,10 @@ export default function PlaylistDetails() {
                   <img
                     src={editCoverPreview}
                     alt="Cover Preview"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      updateEditCoverPreview('');
+                    }}
                     className="w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-[#081b29]/75 opacity-0 group-hover:opacity-100 flex items-center justify-center text-xs font-semibold text-[#f9f871] transition">
@@ -238,7 +312,7 @@ export default function PlaylistDetails() {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               onChange={handleCoverSelect}
               className="hidden"
             />
@@ -291,7 +365,7 @@ export default function PlaylistDetails() {
         }}
         onCropComplete={(file, preview) => {
           setEditCoverFile(file);
-          setEditCoverPreview(preview);
+          updateEditCoverPreview(preview);
           setCropperOpen(false);
           setPendingRawFile(null);
         }}

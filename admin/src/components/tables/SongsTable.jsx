@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Play, Pause, Edit3, Trash2 } from 'lucide-react';
 import { getStreamUrl, DEFAULT_COVER } from '../../services/adminApi';
+import { useToast } from '../../context/ToastContext';
 
 const formatDuration = (sec = 0) => {
   const m = Math.floor(sec / 60);
@@ -14,18 +15,41 @@ export default function SongsTable({
   onDelete,
   canDelete = false,
 }) {
+  const { showToast } = useToast();
   const [playingId, setPlayingId] = useState(null);
-  const audioRef = useRef(new Audio());
+  const audioRef = useRef(null);
 
   useEffect(() => {
-    const audio = audioRef.current;
     return () => {
-      audio.pause();
-      audio.src = '';
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.src = '';
+        audioRef.current = null;
+      }
     };
   }, []);
 
+  // Stop preview if the currently playing track is removed from the list
+  useEffect(() => {
+    if (playingId && !songs.some((s) => s._id === playingId)) {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.src = '';
+      }
+      setPlayingId(null);
+    }
+  }, [songs, playingId]);
+
   const togglePreview = (song) => {
+    if (!audioRef.current) {
+      audioRef.current = new Audio();
+      audioRef.current.onended = () => setPlayingId(null);
+      audioRef.current.onerror = () => {
+        setPlayingId(null);
+        showToast('Could not play audio preview for this track.', 'error');
+      };
+    }
+
     const audio = audioRef.current;
     if (playingId === song._id) {
       audio.pause();
@@ -33,9 +57,12 @@ export default function SongsTable({
       return;
     }
     audio.src = getStreamUrl(song._id);
-    audio.play().catch(() => setPlayingId(null));
     setPlayingId(song._id);
-    audio.onended = () => setPlayingId(null);
+    audio.play().catch((err) => {
+      if (err?.name === 'AbortError') return;
+      setPlayingId(null);
+      showToast('Audio preview failed to start.', 'error');
+    });
   };
 
   if (songs.length === 0) {
@@ -90,6 +117,10 @@ export default function SongsTable({
                           song.coverUrl || song.album?.coverUrl || DEFAULT_COVER
                         }
                         alt={song.title}
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = DEFAULT_COVER;
+                        }}
                         className="w-10 h-10 rounded-lg object-cover flex-shrink-0 bg-[#081b29] border border-[#007577]/50"
                       />
 

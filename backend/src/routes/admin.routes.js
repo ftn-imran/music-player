@@ -21,7 +21,11 @@ import {
   verifyAdminOrSuperAdmin,
   verifySuperAdmin,
 } from '../middlewares/auth.middleware.js';
-import { uploadMedia } from '../middlewares/upload.middleware.js';
+import {
+  uploadMedia,
+  uploadImage,
+  validateUploadedMagicBytes,
+} from '../middlewares/upload.middleware.js';
 
 const router = Router();
 
@@ -41,23 +45,25 @@ router.post(
     { name: 'audio', maxCount: 1 },
     { name: 'cover', maxCount: 1 },
   ]),
+  validateUploadedMagicBytes,
   uploadSong
 );
 router.put(
   '/songs/:id',
-  uploadMedia.fields([{ name: 'cover', maxCount: 1 }]),
+  uploadImage.fields([{ name: 'cover', maxCount: 1 }]),
+  validateUploadedMagicBytes,
   updateSong
 );
 router.delete('/songs/:id', verifySuperAdmin, deleteSong);
 
 // Artists: Admin & Super Admin can Create/Edit; ONLY Super Admin can Delete
-router.post('/artists', uploadMedia.single('avatar'), createArtist);
-router.put('/artists/:id', uploadMedia.single('avatar'), updateArtist);
+router.post('/artists', uploadImage.single('avatar'), validateUploadedMagicBytes, createArtist);
+router.put('/artists/:id', uploadImage.single('avatar'), validateUploadedMagicBytes, updateArtist);
 router.delete('/artists/:id', verifySuperAdmin, deleteArtist);
 
 // Albums: Admin & Super Admin can Create/Edit; ONLY Super Admin can Delete
-router.post('/albums', uploadMedia.single('cover'), createAlbum);
-router.put('/albums/:id', uploadMedia.single('cover'), updateAlbum);
+router.post('/albums', uploadImage.single('cover'), validateUploadedMagicBytes, createAlbum);
+router.put('/albums/:id', uploadImage.single('cover'), validateUploadedMagicBytes, updateAlbum);
 router.delete('/albums/:id', verifySuperAdmin, deleteAlbum);
 
 // User Role Management & Deletion: Strictly Super Admin Only

@@ -7,8 +7,7 @@ export const checkCache = (keyPrefix) => async (req, res, next) => {
   }
 
   try {
-    const queryKey = JSON.stringify(req.query || {});
-    const cacheKey = `${keyPrefix}:${req.originalUrl}:${queryKey}`;
+    const cacheKey = `${keyPrefix}:${req.originalUrl}`;
 
     const cachedData = await redisClient.get(cacheKey);
     if (cachedData) {

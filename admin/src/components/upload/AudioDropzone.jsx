@@ -18,35 +18,65 @@ export default function AudioDropzone({
   const [detectedDuration, setDetectedDuration] = useState(0);
   const [error, setError] = useState('');
 
+  const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
+
   const processAudioFile = (file) => {
     setError('');
     if (!file) return;
 
     const validTypes = [
       'audio/mpeg',
+      'audio/mp3',
       'audio/wav',
+      'audio/x-wav',
+      'audio/wave',
       'audio/ogg',
       'audio/mp4',
       'audio/x-m4a',
+      'audio/aac',
+      'audio/x-aac',
       'audio/flac',
+      'audio/x-flac',
     ];
     const isAudioExt = /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(file.name);
 
-    if (!validTypes.includes(file.type) && !isAudioExt) {
-      setError('Please select a valid audio file (MP3, WAV, OGG, M4A, FLAC).');
+    if (!validTypes.includes(file.type) || !isAudioExt) {
+      setError('Please select a valid audio file (MP3, WAV, OGG, M4A, AAC, FLAC).');
       return;
     }
 
+    if (file.size > MAX_AUDIO_BYTES) {
+      setError('Audio file exceeds the 50MB maximum limit.');
+      return;
+    }
+
+    setDetectedDuration(0);
     onFileSelect(file);
 
     const objectUrl = URL.createObjectURL(file);
-    const tempAudio = new Audio(objectUrl);
-    tempAudio.addEventListener('loadedmetadata', () => {
-      const roundedSeconds = Math.round(tempAudio.duration || 180);
+    const tempAudio = new Audio();
+    const cleanup = () => {
+      tempAudio.removeEventListener('loadedmetadata', onMeta);
+      tempAudio.removeEventListener('error', onErr);
+      tempAudio.src = '';
+      URL.revokeObjectURL(objectUrl);
+    };
+    const onMeta = () => {
+      const roundedSeconds = Math.round(
+        Number.isFinite(tempAudio.duration) && tempAudio.duration > 0
+          ? tempAudio.duration
+          : 180
+      );
       setDetectedDuration(roundedSeconds);
       onDurationDetected?.(roundedSeconds);
-      URL.revokeObjectURL(objectUrl);
-    });
+      cleanup();
+    };
+    const onErr = () => {
+      cleanup();
+    };
+    tempAudio.addEventListener('loadedmetadata', onMeta);
+    tempAudio.addEventListener('error', onErr);
+    tempAudio.src = objectUrl;
   };
 
   const handleDrop = (e) => {
@@ -81,7 +111,10 @@ export default function AudioDropzone({
             ref={inputRef}
             type="file"
             accept=".mp3,.wav,.ogg,.m4a,.aac,.flac,audio/*"
-            onChange={(e) => processAudioFile(e.target.files?.[0])}
+            onChange={(e) => {
+              processAudioFile(e.target.files?.[0]);
+              e.target.value = '';
+            }}
             className="hidden"
           />
           <div className="w-11 h-11 rounded-2xl bg-[#004558] border border-[#007577] flex items-center justify-center mx-auto mb-2.5 text-[#8bd377]">
@@ -144,7 +177,7 @@ export default function AudioDropzone({
                     width: `${uploadProgress}%`,
                     background: 'linear-gradient(90deg, #24a67f, #8bd377, #f9f871)',
                   }}
-                  className="h-full transition-all duration-200"
+                  className="h-full transition-[width] duration-200"
                 />
               </div>
             </div>

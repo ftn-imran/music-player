@@ -42,23 +42,30 @@ export default function History() {
   const [removingEntry, setRemovingEntry] = useState(false);
 
   useEffect(() => {
+    if (!user) {
+      setEntries([]);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
     const fetchHistory = async () => {
-      if (!user) {
-        setLoading(false);
-        return;
-      }
       setLoading(true);
       try {
-        const res = await api.get('/history?limit=60');
+        const res = await api.get('/history?limit=60', {
+          signal: controller.signal,
+        });
         setEntries(res.data.data || []);
       } catch (err) {
+        if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
         showToast(extractClientError(err, 'Failed to load play history.'), 'error');
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     fetchHistory();
-  }, [user]);
+    return () => controller.abort();
+  }, [user, showToast]);
 
   const handleConfirmRemoveEntry = async () => {
     if (!entryToRemove) return;
@@ -182,6 +189,10 @@ export default function History() {
                   <img
                     src={song.coverUrl || song.album?.coverUrl || DEFAULT_COVER}
                     alt={song.title}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = DEFAULT_COVER;
+                    }}
                     className="w-11 h-11 rounded-xl object-cover flex-shrink-0 bg-[#081b29]"
                   />
                   <div className="min-w-0 flex-1">

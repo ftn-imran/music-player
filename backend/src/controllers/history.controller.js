@@ -5,7 +5,13 @@ import Song from '../models/Song.model.js';
 import User from '../models/User.model.js';
 import ApiError from '../utils/ApiError.js';
 import ApiResponse from '../utils/ApiResponse.js';
+import { redisClient, isRedisConnected } from '../config/redis.js';
 import { invalidateCache } from '../utils/redisCache.js';
+import {
+  serializeHistoryEntry,
+  SONG_INTERNAL_EXCLUSION,
+  ARTIST_REF_FIELDS,
+} from '../utils/serializers.js';
 
 // Prevent duplicate history entries and inflated play counts within 90 seconds
 const PLAY_COOLDOWN_MS = 90 * 1000;
@@ -21,11 +27,11 @@ const getGuestIdentifier = (req) => {
     .slice(0, 24);
 };
 
-// POST /api/history -> Record stream with cooldown deduplication
+// POST /api/history -> Record stream with atomic Redis NX lock + DB unique bucket fallback
 export const recordPlayHistory = async (req, res, next) => {
   try {
     const songId = req.body.songId || req.params.id;
-    if (!songId || !mongoose.Types.ObjectId.isValid(songId)) {
+    if (!songId || typeof songId !== 'string' || !mongoose.Types.ObjectId.isValid(songId)) {
       throw new ApiError(400, 'A valid songId is required');
     }
 
@@ -38,20 +44,35 @@ export const recordPlayHistory = async (req, res, next) => {
     const cooldownThreshold = new Date(now.getTime() - PLAY_COOLDOWN_MS);
     const isRegistered = Boolean(req.user);
     const guestId = isRegistered ? null : getGuestIdentifier(req);
+    const actorKey = isRegistered ? `u:${req.user._id}` : `g:${guestId}`;
 
-    // Check if this user/guest already logged this exact song within the cooldown window
     const recentMatchQuery = isRegistered
       ? { user: req.user._id, song: song._id, playedAt: { $gte: cooldownThreshold } }
       : { user: null, guestId, song: song._id, playedAt: { $gte: cooldownThreshold } };
 
-    const existingRecentEntry = await PlayHistory.findOne(recentMatchQuery).sort({
-      playedAt: -1,
-    });
+    // 1. Acquire atomic 90s Redis cooldown lock when Redis is connected
+    let acquiredRedisLock = false;
+    let redisLockChecked = false;
+    if (isRedisConnected && redisClient) {
+      try {
+        const lockKey = `play:lock:${actorKey}:${song._id}`;
+        const result = await redisClient.set(lockKey, '1', {
+          NX: true,
+          PX: PLAY_COOLDOWN_MS,
+        });
+        redisLockChecked = true;
+        acquiredRedisLock = result === 'OK';
+      } catch (redisErr) {
+        console.warn('Redis play lock failed, falling back to DB bucket:', redisErr.message);
+      }
+    }
 
-    if (existingRecentEntry) {
-      existingRecentEntry.playedAt = now;
-      await existingRecentEntry.save();
-
+    if (redisLockChecked && !acquiredRedisLock) {
+      await PlayHistory.findOneAndUpdate(
+        recentMatchQuery,
+        { $set: { playedAt: now } },
+        { sort: { playedAt: -1 } }
+      );
       return res.status(200).json(
         new ApiResponse(
           200,
@@ -61,23 +82,64 @@ export const recordPlayHistory = async (req, res, next) => {
       );
     }
 
-    // Genuine new stream: insert PlayHistory document and increment Song playsCount
-    await PlayHistory.create({
-      user: isRegistered ? req.user._id : null,
-      guestId,
-      song: song._id,
-      playedAt: now,
-    });
+    // 2. DB fallback rolling-window check + sparse unique time-bucket index prevents concurrent double-counts
+    const refreshedEntry = await PlayHistory.findOneAndUpdate(
+      recentMatchQuery,
+      { $set: { playedAt: now } },
+      { sort: { playedAt: -1 } }
+    );
 
-    song.playsCount = (song.playsCount || 0) + 1;
-    await song.save({ validateBeforeSave: false });
+    if (refreshedEntry) {
+      return res.status(200).json(
+        new ApiResponse(
+          200,
+          { playsCount: song.playsCount, deduplicated: true },
+          'Play timestamp refreshed'
+        )
+      );
+    }
+
+    const bucketSlot = Math.floor(now.getTime() / PLAY_COOLDOWN_MS);
+    const dedupeBucket = `${actorKey}:${song._id}:${bucketSlot}`;
+
+    try {
+      await PlayHistory.create({
+        user: isRegistered ? req.user._id : null,
+        guestId,
+        song: song._id,
+        playedAt: now,
+        dedupeBucket,
+      });
+    } catch (createErr) {
+      if (createErr?.code === 11000) {
+        await PlayHistory.findOneAndUpdate(
+          { dedupeBucket },
+          { $set: { playedAt: now } }
+        );
+        return res.status(200).json(
+          new ApiResponse(
+            200,
+            { playsCount: song.playsCount, deduplicated: true },
+            'Play timestamp refreshed'
+          )
+        );
+      }
+      throw createErr;
+    }
+
+    // Genuine new stream: atomically increment playsCount
+    const updatedSong = await Song.findByIdAndUpdate(
+      song._id,
+      { $inc: { playsCount: 1 } },
+      { new: true }
+    );
 
     // Keep authenticated user's quick recentlyPlayed array synchronized
     if (isRegistered) {
       const user = await User.findById(req.user._id);
       if (user) {
-        user.recentlyPlayed = user.recentlyPlayed.filter(
-          (item) => item.song.toString() !== song._id.toString()
+        user.recentlyPlayed = (user.recentlyPlayed || []).filter(
+          (item) => item?.song && item.song.toString() !== song._id.toString()
         );
         user.recentlyPlayed.unshift({ song: song._id, playedAt: now });
         user.recentlyPlayed = user.recentlyPlayed.slice(0, 30);
@@ -86,12 +148,14 @@ export const recordPlayHistory = async (req, res, next) => {
     }
 
     await invalidateCache('songs:trending*');
-    await invalidateCache('admin:stats*');
 
     res.status(201).json(
       new ApiResponse(
         201,
-        { playsCount: song.playsCount, deduplicated: false },
+        {
+          playsCount: updatedSong?.playsCount ?? (song.playsCount || 0) + 1,
+          deduplicated: false,
+        },
         'Stream recorded'
       )
     );
@@ -103,20 +167,23 @@ export const recordPlayHistory = async (req, res, next) => {
 // GET /api/history -> Fetch authenticated user's play history with timestamps
 export const getUserPlayHistory = async (req, res, next) => {
   try {
-    const limit = Math.min(Number(req.query.limit) || 50, 100);
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 50, 100));
     const entries = await PlayHistory.find({ user: req.user._id })
       .sort({ playedAt: -1 })
       .limit(limit)
       .populate({
         path: 'song',
+        select: SONG_INTERNAL_EXCLUSION,
         populate: [
-          { path: 'artist', select: 'name avatarUrl verified bio' },
+          { path: 'artist', select: ARTIST_REF_FIELDS },
           { path: 'album', select: 'title coverUrl releaseYear' },
         ],
       })
       .lean();
 
-    const validEntries = entries.filter((item) => item.song !== null);
+    const validEntries = entries
+      .filter((item) => item.song !== null)
+      .map(serializeHistoryEntry);
 
     res
       .status(200)
@@ -156,6 +223,17 @@ export const removeHistoryEntry = async (req, res, next) => {
 
     if (!deleted) {
       throw new ApiError(404, 'History entry not found');
+    }
+
+    // Keep recentlyPlayed in sync if no newer play entry remains for this song
+    const stillExists = await PlayHistory.exists({
+      user: req.user._id,
+      song: deleted.song,
+    });
+    if (!stillExists) {
+      await User.findByIdAndUpdate(req.user._id, {
+        $pull: { recentlyPlayed: { song: deleted.song } },
+      });
     }
 
     res

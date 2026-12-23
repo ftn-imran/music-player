@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
 
@@ -6,14 +6,35 @@ const ToastContext = createContext();
 
 export const ToastProvider = ({ children }) => {
   const [toasts, setToasts] = useState([]);
+  const timersRef = useRef(new Map());
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((timerId) => clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
 
   const removeToast = useCallback((id) => {
+    const autoKey = `auto:${id}`;
+    if (timersRef.current.has(autoKey)) {
+      clearTimeout(timersRef.current.get(autoKey));
+      timersRef.current.delete(autoKey);
+    }
+
     setToasts((prev) =>
       prev.map((t) => (t.id === id ? { ...t, leaving: true } : t))
     );
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 250);
+
+    const exitKey = `exit:${id}`;
+    if (!timersRef.current.has(exitKey)) {
+      const exitTimer = setTimeout(() => {
+        timersRef.current.delete(exitKey);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 250);
+      timersRef.current.set(exitKey, exitTimer);
+    }
   }, []);
 
   const showToast = useCallback(
@@ -21,7 +42,8 @@ export const ToastProvider = ({ children }) => {
       if (!message) return;
       const id = `${Date.now()}-${Math.random()}`;
       setToasts((prev) => [...prev, { id, message, type, leaving: false }]);
-      setTimeout(() => removeToast(id), duration);
+      const autoTimer = setTimeout(() => removeToast(id), duration);
+      timersRef.current.set(`auto:${id}`, autoTimer);
     },
     [removeToast]
   );
@@ -39,7 +61,7 @@ export const ToastProvider = ({ children }) => {
               return (
                 <div
                   key={toast.id}
-                  className={`pointer-events-auto flex items-start gap-3 px-4 py-3.5 rounded-2xl border backdrop-blur-xl shadow-2xl transition-all duration-300 ${
+                  className={`pointer-events-auto flex items-start gap-3 px-4 py-3.5 rounded-2xl border backdrop-blur-xl shadow-2xl transition-[opacity,transform] duration-300 ${
                     toast.leaving
                       ? 'opacity-0 translate-x-6 scale-95'
                       : 'opacity-100 translate-x-0 scale-100'

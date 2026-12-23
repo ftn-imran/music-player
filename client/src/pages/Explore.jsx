@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import api from '../services/api';
+import api, { extractClientError } from '../services/api';
 import SongRow from '../components/cards/SongRow';
 import SkeletonCard from '../components/ui/SkeletonCard';
 import EmptyState from '../components/ui/EmptyState';
@@ -13,37 +13,50 @@ export default function Explore() {
   const [selectedGenre, setSelectedGenre] = useState('All');
   const [songs, setSongs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchGenres = async () => {
       try {
-        const res = await api.get('/albums/genres');
+        const res = await api.get('/albums/genres', { signal: controller.signal });
         const names = (res.data.data || []).map((g) => g.name);
         setGenres(['All', ...names]);
-      } catch {
+      } catch (err) {
+        if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
         setGenres(['All', 'Bollywood', 'Lo-Fi', 'Workout', 'Chill', 'Pop', 'Hip-Hop', 'Indie']);
       }
     };
     fetchGenres();
+    return () => controller.abort();
   }, []);
 
-  useEffect(() => {
-    const fetchSongs = async () => {
+  const fetchSongs = useCallback(
+    async (signal) => {
       setLoading(true);
+      setError('');
       try {
         const endpoint = artistFilter
           ? `/songs?search=${encodeURIComponent(artistFilter)}`
           : `/songs?genre=${encodeURIComponent(selectedGenre)}`;
-        const res = await api.get(endpoint);
+        const res = await api.get(endpoint, { signal });
         setSongs(res.data.data || []);
-      } catch {
+      } catch (err) {
+        if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
         setSongs([]);
+        setError(extractClientError(err, 'Failed to load tracks.'));
       } finally {
-        setLoading(false);
+        if (!signal?.aborted) setLoading(false);
       }
-    };
-    fetchSongs();
-  }, [selectedGenre, artistFilter]);
+    },
+    [selectedGenre, artistFilter]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchSongs(controller.signal);
+    return () => controller.abort();
+  }, [fetchSongs]);
 
   return (
     <div className="space-y-6 sm:space-y-8 pb-10 animate-page-enter">
@@ -93,6 +106,13 @@ export default function Explore() {
 
         {loading ? (
           <SkeletonCard count={6} type="row" />
+        ) : error ? (
+          <EmptyState
+            title="Could not load tracks"
+            subtitle={error}
+            actionLabel="Retry"
+            onAction={() => fetchSongs()}
+          />
         ) : songs.length === 0 ? (
           <EmptyState
             title="No tracks found"

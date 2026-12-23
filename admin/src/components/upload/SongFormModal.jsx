@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X, AlertCircle, CheckCircle2, Loader2, Music2 } from 'lucide-react';
 import AudioDropzone from './AudioDropzone';
@@ -6,6 +6,7 @@ import CoverUploader from './CoverUploader';
 import SmartCombobox from '../ui/SmartCombobox';
 import adminApi, { extractApiError } from '../../services/adminApi';
 import { useToast } from '../../context/ToastContext';
+import useModalLayer from '../../hooks/useModalLayer';
 
 export default function SongFormModal({
   isOpen,
@@ -37,22 +38,14 @@ export default function SongFormModal({
   const [coverFile, setCoverFile] = useState(null);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const dialogRef = useRef(null);
 
-  // Lock background scroll & enable Escape key dismissal
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape' && !submitting) onClose?.();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [isOpen, submitting, onClose]);
+  useModalLayer({
+    isOpen,
+    onEscape: onClose,
+    canEscape: () => !submitting,
+    containerRef: dialogRef,
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -90,31 +83,38 @@ export default function SongFormModal({
     setUploadProgress(0);
   }, [editingSong, isOpen]);
 
-  // Debounced live unique track title validation
+  // Debounced live unique track title validation with request cancellation
   useEffect(() => {
     const trimmed = title.trim();
     if (!isOpen || !trimmed) {
       setTitleExists(false);
+      setCheckingTitle(false);
       return;
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setCheckingTitle(true);
       try {
         const params = new URLSearchParams({ title: trimmed });
         if (editingSong?._id) params.append('excludeId', editingSong._id);
         const res = await adminApi.get(
-          `/admin/songs/check-title?${params.toString()}`
+          `/admin/songs/check-title?${params.toString()}`,
+          { signal: controller.signal }
         );
         setTitleExists(Boolean(res.data.data?.exists));
-      } catch {
+      } catch (err) {
+        if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
         setTitleExists(false);
       } finally {
-        setCheckingTitle(false);
+        if (!controller.signal.aborted) setCheckingTitle(false);
       }
     }, 350);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [title, editingSong, isOpen]);
 
   if (!isOpen) return null;
@@ -205,6 +205,7 @@ export default function SongFormModal({
       aria-labelledby="upload-track-modal-title"
     >
       <form
+        ref={dialogRef}
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl bg-[#004558]/95 backdrop-blur-xl border border-[#007577]/60 shadow-[0_24px_64px_rgba(8,27,41,0.92)] animate-modal-pop"
